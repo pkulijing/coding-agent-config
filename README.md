@@ -4,6 +4,17 @@
 
 日常规则见 [GLOBAL_AGENTS.md](GLOBAL_AGENTS.md)，本仓开发约束见 [AGENTS.md](AGENTS.md)。短期不急的待办以 issue 为真源：[未关闭项](https://github.com/pkulijing/coding-agent-config/issues?q=is%3Aissue+is%3Aopen+label%3Apriority%3AP0%2Cpriority%3AP1%2Cpriority%3AP2)。历史 `docs/` 目录作为静态归档保留，不再新建单次过程 `PLAN.md`。
 
+## 项目沿革
+
+这个项目起于我觉得 AI Coding 刚刚开始可用的时候，最初只是把日常开发中反复交代给 AI 的要求整理下来。随着 Coding Agent 能力提升，我也几次大幅改造了这套配置：从约定怎么写代码，逐步扩展到让 Agent 自主完成整个开发任务。现有仓库从 2026 年 4 月开始记录这段演进，大致可以分为六个阶段：
+
+1. **从个人规则到开发流程（2026 年 4 月）**：把旧项目里的 `CLAUDE.md` 和 skills 集中到独立仓库，围绕 Claude Code 建立 `/start`、`/commit`、`/finish` 等流程，并补上安装、TDD 和基础检查。这个阶段主要解决每个项目都要重复交代要求、反复纠正操作的问题。
+2. **从单端配置到跨项目复用（5—6 月）**：分离全局规范与项目规则，加入 Codex 兼容、worktree 并行开发、GitHub / GitLab issue 管理和多设备自动同步；再把 Python、前端、ROS 2 等项目配置整理成可组合模板。仓库逐渐成为多个项目共用的开发基础设施。
+3. **从辅助执行到自主交付（7—9 月）**：加入 `/quick` 和提交前的独立 review 迭代，让实现、验证、审查与修复形成闭环；随后引入云端 routine，自动处理明确需求并提交 PR。同时开始精简不断积累的指令，把领域规则改为按需加载，并用 `routine-slim` 定期清理。
+4. **从 Claude Code 为中心到 Codex 主用（10 月）**：项目由 `claude-code-global` 更名为 `coding-agent-config`，共享资源迁到中立的 `~/.coding-agent/`，重新适配指令发现、安装、技能和独立 review，使 Codex 可以脱离 Claude Code 安装独立运行，同时保留 CC 兼容入口。
+5. **重新审视规则与人的分工（11 月起）**：进行个人 Harness 零基重构，以减少人工维护和纠正为目标，删除重复或失去价值的规则，收缩文档产出与例行确认；明确正式开发先批准方案、小改自主交付的边界，并接入 DeepSeek Harness 和 Antigravity。随着 Agent 更能独立完成任务，这套配置也开始把更多实现细节交还给 Agent，把人的注意力留给目标、关键取舍和最终合入。
+6. **对齐 Orca 与公私双层跨设备记忆（12 月）**：worktree 创建与生命周期全面交还给 Orca，Agent 专注在当前工作目录就地开发；退役 CC / DSH 与过程文档仪式，收敛为 Antigravity（`agy` CLI）、Codex 与 OpenCode 三端，并通过 `/remember` 与可选私有叠加仓 `~/.coding-agent/private-repo` 隔离同步个人基建和部署技能。
+
 ## 安装与跨设备同步
 
 准备 `jq`，在本仓**主 checkout** 运行 `bash install.sh`。安装拒绝 linked worktree，保留用户配置与第三方技能，并自动清理已退役的旧端（CC / DSH）与旧技能软链。
