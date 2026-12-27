@@ -146,7 +146,6 @@ _HOME_SUBDIRS = ("skills", "hooks", "scripts", "templates", "playbooks", "agents
 _CHECKABLE = (
     "GLOBAL_AGENTS.md",
     "AGENTS.md",
-    "CLAUDE.md",
     "agents/*.md",
     "playbooks/*.md",
     "playbooks/references/*.md",

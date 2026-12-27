@@ -43,7 +43,7 @@ python3 $HOME/.coding-agent/scripts/platform_issue.py issue-list [--limit N] [--
 
 只列 **open** issue，stdout 是归一 json **数组**，每项 schema 与 `issue-view` 完全一致（`number` / `title` / `body` / `url` / `labels` / `updatedAt` / `author` / `state`，末者只列 open 故恒为 `open`）—— 消费方（`/triage`）据此读 `labels` 取 priority 轴、读 `body` 取 scope 字段，不必关心是哪端答的。`--limit` 默认 100（GitHub `--limit` ↔ GitLab `--per-page`）。
 
-- **`--owner-only`**：面向公开仓库无人值守分诊（`/routine-dev`）。GitHub 侧先查权威仓库 owner，传 `--author <owner>` 给 `gh issue list` 避免外部 issue 挤出分页上限，再在本地对返回结果逐条复核 `author` 元数据；非 owner、bot 或缺失作者的条目一律剔除并在 stderr 记录摘要。仓库 owner 查询失败或 GitLab 平台一律 fail-closed 返回 1。
+- **`--owner-only`**：面向公开仓库仅筛选 owner 创建的 issue。GitHub 侧先查权威仓库 owner，传 `--author <owner>` 给 `gh issue list` 避免外部 issue 挤出分页上限，再在本地对返回结果逐条复核 `author` 元数据；非 owner、bot 或缺失作者的条目一律剔除并在 stderr 记录摘要。仓库 owner 查询失败或 GitLab 平台一律 fail-closed 返回 1。
 
 - **`updatedAt`**：平台给什么就是什么（GitLab 侧字段名是 `updated_at`，helper 归一）；**平台没给就是 `null`，绝不拿「现在」兜底** —— 它的消费方拿它和一个更早的快照比对「这条 issue 有没有被人动过」，编一个时间戳会让那道闸永远答「没动过」。
 - **`--no-body`**：整个丢掉 `body` 字段（不是截断），GitHub 侧在服务端就不取。用于**只要时间戳 / label 的轻量重读** —— 一次运行里已经读过正文、之后只想核对「有没有人动过」时，再把所有正文拉一遍是纯浪费。GitLab 无字段选择能力，argv 不变、正文在归一层丢，schema 承诺一致。

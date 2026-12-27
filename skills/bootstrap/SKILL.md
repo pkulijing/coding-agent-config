@@ -35,14 +35,14 @@ args 非空时可作为问题 1 或 2 的输入；不足部分仍需问全。
 
 ## 开发流程
 
-本项目遵循 [全局 Constitution](https://github.com/pkulijing/coding-agent-config/blob/master/GLOBAL_AGENTS.md) 的开发流程。正式轮次先在当前模式中调查和审计划，无需切换原生 Plan 模式，批准后在 `docs/<N>-<中文主题>/PLAN.md` 保存完整计划。轻量改动由 `/quick` 自主验证并提交。
+本项目遵循 [全局 Constitution](https://github.com/pkulijing/coding-agent-config/blob/master/GLOBAL_AGENTS.md) 的开发流程。复杂任务先在对话中调查现状并对齐方案，获批后在当前工作树就地实施；局部小改由 `/quick` 自主验证并提交。长期架构与使用说明写入 `AGENTS.md`、`README.md` 或 `docs/`，不落盘单次过程 `PLAN.md`。
 ```
 
-## Step 2 · 写 AGENTS.md 与兼容入口
+## Step 2 · 写 AGENTS.md
 
 同样的 `# {项目名}` + 描述开头，加「## 目录结构」「## 开发注意事项」两个「（待补充）」段。
 
-项目规则正文只写在 `AGENTS.md`；同目录 `CLAUDE.md` 内容仅为 `@AGENTS.md`，供 CC 导入。Codex 自动读取 `AGENTS.md`，不依赖 `@` 导入。以后新增子目录规则时也遵循同一结构。
+项目规则正文写在 `AGENTS.md`（Antigravity、Codex 与 OpenCode 均原生读取），不再生成 `CLAUDE.md` 包装文件。以后新增子目录规则时同样只写 `AGENTS.md`。
 
 **不**调用平台内置初始化命令：空项目无可扫的代码。
 
@@ -76,7 +76,7 @@ args 非空时可作为问题 1 或 2 的输入；不足部分仍需问全。
 python3 $HOME/.coding-agent/scripts/platform_issue.py label-sync-from-file .github/labels.yml
 ```
 
-stdout 原样展示给用户；exit 2/3/4 按契约降级为收尾提示（Step 5 第 6 条），不阻塞后续。helper 完整行为见 `~/.coding-agent/scripts/platform_issue.md`。
+stdout 原样展示给用户；exit 2/3/4 按契约降级为收尾提示（Step 4 第 6 条），不阻塞后续。helper 完整行为见 `~/.coding-agent/scripts/platform_issue.md`。
 
 ### 3.3.6 落地变体组
 
@@ -118,23 +118,17 @@ stacks:
 
 上例是「后端 + 前端」并存形态；只选其一就只写那一条；一个都没选则写 `stacks: []` 并在**顶层**加 `skipped: []`。`source` 取不到 origin 时填占位符 `https://github.com/<owner>/coding-agent-config`，并在收尾提示用户补全。
 
-## Step 4 · 不生成开发树
+## Step 4 · 收尾反馈
 
-开发树范式已退役（见 coding-agent-config 的 ADR 0001）：本项目**不建 `docs/DEVTREE.md`**，也不调用 `/devtree`。开发历史由 `git log` 与 issue 承担，不再引入第三种索引。
-
-## Step 5 · 收尾反馈
-
-echo-back 新建文件的路径（`README.md`、`AGENTS.md`、`CLAUDE.md`，以及 Step 3 未跳过时的模板文件清单 + `.agent-template.yml`），跳过的项注明原因。然后给下一步建议：
+echo-back 新建文件的路径（`README.md`、`AGENTS.md`，以及 Step 3 未跳过时的模板文件清单 + `.agent-template.yml`），跳过的项注明原因。然后给下一步建议：
 
 1. 补完 `README.md` 与 `AGENTS.md` 的「待补充」段
-2. 需求已经明确的：直接运行 `/backlog` 登记，再用 `/start <issue#>` 开第一轮
+2. 短期不急的想法可直接运行 `/backlog` 登记；当下要做的功能直接开聊或调 `/start`
 3. 已跑 3.5 的：项目已可 `uv run pytest` / `git commit`，可选跑 `pre-commit run --all-files` 验证（首次接入易出 finding）。已跑 3.5b 的：`frontend/` 已可 `npm run dev` / `npm run build`
 4. 3.5 被用户跳过的：未来可手动跑 `uv init --package && uv add --dev pytest pytest-cov ruff && uv tool install pre-commit && pre-commit install`，或重跑 `/sync-project-config` 走 adopt
 5. Step 3 整段跳过 / 选了非 python stack 的：未来可运行 `/sync-project-config` 走 adopt 补全
 6. 3.3.5 跳过了 labels 同步的：按 `~/.coding-agent/scripts/platform_issue.md`「exit code 降级」表逐码补救，补齐后重跑 `/sync-project-config`
 7. `.github/labels.yml` 的 `area:` 段还是占位符的：按本项目实际模块改完再 `/sync-project-config` 重新同步
-8. 已有第一个开发项想法的：运行 `/backlog` 登记
-9. 准备好后运行 `/start` 开启 round 0
-10. 领域规范集中在 `~/.coding-agent/playbooks/`、按 GLOBAL_AGENTS 的触发条件主动读入，**不需要在项目根另放指针 md**
+8. 领域规范集中在 `~/.coding-agent/playbooks/`、按 `GLOBAL_AGENTS.md` 触发条件按需读取，**不需要在项目根另放指针 md**
 
 **不调用 `/commit`** —— 是否立即提交由用户决定（与 `/backlog`、`/sync-project-config` 一致）。

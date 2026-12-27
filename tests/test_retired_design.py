@@ -10,7 +10,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[1]
 
 
-@pytest.mark.parametrize("skill", ["design", "devtree"])
+@pytest.mark.parametrize("skill", ["design", "devtree", "routine-dev", "routine-slim"])
 @pytest.mark.parametrize("owner", ["shared", "checkout", "foreign", "directory"])
 def test_retired_skills(tmp_path, skill, owner):
     home = tmp_path / "home"
@@ -49,6 +49,5 @@ def test_retired_skills(tmp_path, skill, owner):
         assert (root / "quick").is_symlink()
 
 
-def test_devtree_source_and_frozen_doc_are_retained():
-    assert (REPO / "skills/devtree/SKILL.md").is_file()
+def test_frozen_devtree_doc_is_retained():
     assert (REPO / "docs/DEVTREE.md").is_file()

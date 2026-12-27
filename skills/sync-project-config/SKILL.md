@@ -35,7 +35,7 @@ description: 把 coding-agent-config 仓库管理的"跨项目共享开发配置
 
 ### 项目规则迁移（两种模式均执行）
 
-按 `~/.coding-agent/templates/MECHANICS.md` §7 盘点根级及子目录的 `AGENTS.md` / `CLAUDE.md`，迁移提案加入第 5 节的统一 TODO。即使模板 diff 为空、项目已有 marker，也要检查；未经确认不覆盖现有规则。已有 `CLAUDE.md` 的项目通过本流程接入 Codex，无需重新 bootstrap。
+按 `~/.coding-agent/templates/MECHANICS.md` §7 盘点根级及子目录的 `AGENTS.md`（若老项目只有 `CLAUDE.md` 正文，提议迁移为 `AGENTS.md`），迁移提案加入第 5 节的统一 TODO。即使模板 diff 为空、项目已有 marker，也要检查；未经确认不覆盖现有规则。
 
 ### 废弃 BACKLOG.md 一次性迁移
 

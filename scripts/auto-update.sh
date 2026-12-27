@@ -32,9 +32,57 @@ STAMP_FILE="$AGENT_HOME/.auto-update-last-run"
 INFLIGHT_FILE="$AGENT_HOME/.auto-update-inflight"
 mkdir -p "$LOG_DIR"
 
+# ---------- 参数 ----------
+FORCE_NOW=0
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --now)
+            FORCE_NOW=1
+            shift
+            ;;
+        *)
+            echo "用法: $(basename "$0") [--now]" >&2
+            exit 2
+            ;;
+    esac
+done
+
 # ---------- 日志辅助 ----------
 ts() { date "+%Y-%m-%d %H:%M:%S"; }
-log() { echo "[$(ts)] $*" >> "$LOG_FILE"; }
+log() {
+    local msg="[$(ts)] $*"
+    echo "$msg" >> "$LOG_FILE"
+    [ "$FORCE_NOW" != "1" ] || echo "$msg"
+}
+
+# ---------- 跨进程互斥锁（兼容 macOS/Linux，无需 flock） ----------
+LOCK_DIR="$AGENT_HOME/.auto-update.lock"
+acquire_lock() {
+    if mkdir "$LOCK_DIR" 2>/dev/null; then
+        echo "$$" > "$LOCK_DIR/pid"
+        trap 'rm -rf "$LOCK_DIR"' EXIT
+        return 0
+    fi
+    local holder=""
+    [ -f "$LOCK_DIR/pid" ] && holder="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
+    case "$holder" in
+        ''|*[!0-9]*)
+            log "skip: another auto-update holds lock ($LOCK_DIR)"
+            return 1
+            ;;
+    esac
+    if ! kill -0 "$holder" 2>/dev/null; then
+        rm -rf "$LOCK_DIR"
+        if mkdir "$LOCK_DIR" 2>/dev/null; then
+            echo "$$" > "$LOCK_DIR/pid"
+            trap 'rm -rf "$LOCK_DIR"' EXIT
+            log "warn: recovered stale lock from dead pid $holder"
+            return 0
+        fi
+    fi
+    log "skip: another auto-update is running (pid $holder)"
+    return 1
+}
 
 # ---------- 跑 install.sh 并收尾 ----------
 # 两条路径共用:① 正常 pull 之后;② 上次死在 install.sh 里、本次补跑(见下方
@@ -76,9 +124,14 @@ fi
 
 cd "$REPO_DIR"
 
-# 节流
+if ! acquire_lock; then
+    [ "$FORCE_NOW" = "1" ] && exit 1
+    exit 0
+fi
+
+# 节流（--now 跳过节流立即同步）
 NOW="$(date +%s)"
-if [ -f "$STAMP_FILE" ]; then
+if [ "$FORCE_NOW" != "1" ] && [ -f "$STAMP_FILE" ]; then
     LAST="$(cat "$STAMP_FILE" 2>/dev/null || echo 0)"
     DIFF=$((NOW - LAST))
     if [ "$DIFF" -lt "$THROTTLE_SEC" ]; then
@@ -93,8 +146,8 @@ if [ "$BRANCH" != "master" ]; then
     exit 0
 fi
 
-# dirty working tree → 跳过
-if ! git diff --quiet || ! git diff --cached --quiet; then
+# dirty working tree（含未跟踪文件，防 /remember 新写入未验证技能被提前软链）→ 跳过
+if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
     log "skip: dirty working tree (run: cd $REPO_DIR && git status)"
     exit 0
 fi

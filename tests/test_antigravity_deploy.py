@@ -5,6 +5,7 @@
 """
 import os
 import shutil
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -24,14 +25,14 @@ class AntigravityDeployTest(unittest.TestCase):
         self.repo = self.root / 'repo'
         self.repo.mkdir()
         for name in ('install.sh', 'GLOBAL_AGENTS.md', 'codex.config.base.toml',
-                     'settings.base.json', 'user.config.example.env', 'uv.config.base.toml',
+                     'user.config.example.env', 'uv.config.base.toml',
                      'scripts', 'skills', 'templates', 'playbooks', 'agents'):
             src = REPO / name
             if src.is_dir():
                 shutil.copytree(src, self.repo / name)
             else:
                 shutil.copy2(src, self.repo / name)
-        self.env = {'HOME': str(self.home), 'PATH': os.environ['PATH'],
+        self.env = {'HOME': str(self.home), 'PATH': '/usr/bin:/bin',
                     'GIT_CONFIG_GLOBAL': str(self.home / '.gitconfig'),
                     'XDG_CONFIG_HOME': str(self.home / '.config'), 'LC_ALL': 'C',
                     'CCG_INSTALL_LIB_ONLY': '1'}
@@ -58,10 +59,22 @@ class AntigravityDeployTest(unittest.TestCase):
         rules = self.config_dir() / 'AGENTS.md'
         skill = self.config_dir() / 'skills' / 'commit'
         self.assertTrue(rules.is_symlink())
-        self.assertEqual(Path(os.readlink(rules)), self.repo / 'GLOBAL_AGENTS.md')
+        self.assertEqual(Path(os.readlink(rules)), (self.repo / 'GLOBAL_AGENTS.md').resolve())
         self.assertTrue(skill.is_symlink())
         self.assertEqual(Path(os.readlink(skill)), self.home / '.coding-agent' / 'skills' / 'commit')
         self.assertFalse(os.path.lexists(self.config_dir() / 'skills' / 'devtree'))
+        self.assertFalse(os.path.lexists(self.config_dir() / 'skills' / 'routine-dev'))
+        self.assertFalse(os.path.lexists(self.config_dir() / 'skills' / 'routine-slim'))
+
+    def test_deploys_when_agy_cli_in_path(self):
+        bin_dir = self.root / 'bin'
+        bin_dir.mkdir()
+        stub = bin_dir / 'agy'
+        stub.write_text('#!/bin/sh\nexit 0\n')
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+        self.deploy(PATH=f'{bin_dir}:/usr/bin:/bin')
+        self.assertTrue((self.config_dir() / 'AGENTS.md').is_symlink())
+        self.assertTrue((self.config_dir() / 'skills' / 'commit').is_symlink())
 
     def test_deploys_when_antigravity_cli_dir_present(self):
         (self.home / '.gemini' / 'antigravity-cli').mkdir(parents=True)

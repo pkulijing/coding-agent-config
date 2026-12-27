@@ -44,20 +44,20 @@ review 的对象是**整个工作树的全部改动** —— `/commit` 调本 sk
 
 所有平台均采用**主会话直启并行 reviewer + 主会话汇总**的扁平编队，不设独立 orchestrator 子 agent：每个角度的审查仍在独立子 agent context 中完成，主会话负责并行委派、跨 reviewer 去重、置信打分与只读探针验证。
 
-模型与思考档真源：CC 取 `agents/*.md` frontmatter，Codex 取 `agents/codex-review.toml`，DSH 取 `agents/dsh-review.toml`，Antigravity 取 `agents/antigravity-review.toml`；不得临时更换或临时减配。数量与角度按下表，只有两档，不自行加码或减配。能力失败才走 Step 5。范围限本次 diff、调用点、被调方与紧邻上下文，不全库扫描。
+模型与思考档真源：Codex 取 `agents/codex-review.toml`，Antigravity 取 `agents/antigravity-review.toml`，OpenCode 见 `references/opencode.md`；不得临时更换或临时减配。数量与角度按下表，只有两档，不自行加码或减配。能力失败才走 Step 5。范围限本次 diff、调用点、被调方与紧邻上下文，不全库扫描。
 
 | 档 | 编队（角色 × 数量 → 角度） | 触发 |
 | --- | --- | --- |
 | **默认** | `code-reviewer` ×3 → 角度 ①②③ | 一切需要 review 的改动 |
 | **重** | `code-reviewer` ×4 → 角度 ①②③④；`code-reviewer-deep` ×1 → 角度 ⑤ | 命中下列任一复杂特征 |
 
-**升重档条件**：并发/多线程/异步生命周期；跨进程/网络/容错；状态机/竞态；难以用测试复现；横跨 3+ 模块的编排装配。拿不准偏向重档。两档角色均按各端配置的思考档（CC / Codex 为 `medium`；DSH 见 `agents/dsh-review.toml`；Antigravity 无独立思考档参数，跟随平台默认）；没有更轻档，琐碎变更在 Step 2 处理。
+**升重档条件**：并发/多线程/异步生命周期；跨进程/网络/容错；状态机/竞态；难以用测试复现；横跨 3+ 模块的编排装配。拿不准偏向重档。两档角色均按各端配置的思考档（Codex 为 `medium`；Antigravity 与 OpenCode 无独立思考档参数或跟随会话）；没有更轻档，琐碎变更在 Step 2 处理。
 
 ## Step 4 · 并行委派独立 reviewer 与主会话汇总
 
 ### 资源预检（各端均执行）
 
-按全局「技能依赖的资源检查」先读到本次档位与当前平台需要的资源：`~/.coding-agent/skills/review-loop/references/angles.md`、`~/.coding-agent/agents/code-reviewer.md`（重档另含 `code-reviewer-deep.md`）、下表命中的平台委派说明，以及当前端的配置文件（Codex 读 `agents/codex-review.toml`，DSH 读 `agents/dsh-review.toml`，Antigravity 读 `agents/antigravity-review.toml`，CC 检查 `$HOME/.claude/agents/` 命名定义）。缺失、断链或不可读须显式列出实际路径、错误与影响，并按全局约定给出主 checkout 安装修复命令；不自动执行安装。
+按全局「技能依赖的资源检查」先读到本次档位与当前平台需要的资源：`~/.coding-agent/skills/review-loop/references/angles.md`、`~/.coding-agent/agents/code-reviewer.md`（重档另含 `code-reviewer-deep.md`）、下表命中的平台委派说明，以及当前端的配置文件（Codex 读 `agents/codex-review.toml`，Antigravity 读 `agents/antigravity-review.toml`；OpenCode 无需额外 TOML）。缺失、断链或不可读须显式列出实际路径、错误与影响，并按全局约定给出主 checkout 安装修复命令；不自动执行安装。
 
 **配置、角色任务书、平台说明或角度清单缺失时，停止依赖它的委派，不猜模型 / 思考档、不凭记忆重建清单。** 若缺失资源使既定降级也无法保住清单或配置，报告 review 阻塞，不能宣称 clean 或跳过 review 提交。
 
@@ -66,9 +66,8 @@ review 的对象是**整个工作树的全部改动** —— `/commit` 调本 sk
 | 运行时工具信号 | 委派说明 | 配置文件真源 |
 | --- | --- | --- |
 | `collaboration.spawn_agent` | `references/codex.md` | `~/.coding-agent/agents/codex-review.toml` |
-| CC 命名 `Agent`（`subagent_type`） | `references/cc.md` | `~/.coding-agent/agents/code-reviewer*.md` |
-| `subagent`（非 `subagent_fork`） | `references/dsh.md` | `~/.coding-agent/agents/dsh-review.toml` |
 | `define_subagent` + `invoke_subagent` | `references/antigravity.md` | `~/.coding-agent/agents/antigravity-review.toml` |
+| `task`（OpenCode 子 agent 工具） | `references/opencode.md` | 跟随当前会话（见 `references/opencode.md`） |
 
 不能仅根据平台名称判断工具不可用；以当前工具列表与实际调用为准。
 
@@ -77,7 +76,7 @@ review 的对象是**整个工作树的全部改动** —— `/commit` 调本 sk
 1. **先钉死工作目录**：主会话先跑 `git rev-parse --show-toplevel` 取**绝对路径**，原样写进每份 reviewer 委派 prompt，要求一切 git 命令带 `-C <根>`、读文件用绝对路径，不假定子 agent 继承 cwd（Antigravity 无 shell 环境的快照传递见 `references/antigravity.md`）。
 2. **角度清单原文转发**：主会话读 `references/angles.md`，把对应角度那一节**逐字原文**转给该 reviewer —— 不改写、不压缩、不合并。清单是「低思考档也不漏审」的机制本身，压缩它等于抵消降档的前提。reviewer 之间互不通信，各自独立审、各自返回。
 3. **反例完整性硬要求**：转给每个 reviewer —— 给反例时**必须报全所有相关量**（不许只报支持自己结论的那一个分量），并**在一个已知正确的对照样本上验证自己的前提**；做不到这两条就把该条降级为「存疑」而非反例。主会话打分时同样按这条核：一条主张推翻既有结论的 finding，若引用的量不完整，不管它带多少实测数字都不给 ≥80。
-4. **已定设计前提**：子 agent 没有本轮对话的上下文。**首轮委派前**主会话收集：本轮对话里人类明确拍板过的决策，加上本轮批准的 `PLAN.md`（旧轮次用原记录及相关 ADR）中的取舍，转传各 reviewer；清单为空就省略。**迭代中追加**：reviewer 质疑已定决策时先核对（拿不准问用户），确认后追加进下轮 prompt。**不要自己替用户否决 reviewer 的意见。**
+4. **已定设计前提**：子 agent 没有本轮对话的上下文。**首轮委派前**主会话收集本轮对话里人类明确拍板过的决策与取舍，转传各 reviewer；清单为空就省略。**迭代中追加**：reviewer 质疑已定决策时先核对（拿不准问用户），确认后追加进下轮 prompt。**不要自己替用户否决 reviewer 的意见。**
 5. **等待全部返回与缺席补审**：环境提供同步开关就选同步；默认后台异步的环境等全部完成通知再汇总，不要在结果返回前推进 loop。某个 reviewer 显式报错 / 异常退出、已无存活 agent 却缺结果、或追问一次仍只收到进度 / 无 finding 列表（含回报「工作目录不符，未审」）时，**不能当 clean 计入** —— 须严格按 Step 5 逐档核验降级：先对缺席角度走 ②（通用独立 reviewer）补审；仅当 ② 经实际核验也失败时，才允许主会话按 ③（结构化自审）补审该角度并附 ①② 各自失败证据与 ③ 档标注。
 6. **主会话汇总（只读）**：
    - 跨 reviewer 去重，合并同源问题并保留最强证据。
@@ -97,7 +96,7 @@ review 的对象是**整个工作树的全部改动** —— `/commit` 调本 sk
 
 **② 的委派 prompt 必须自带这两条**（① 档由平台定义或配置兜住，通用类型没有）：
 
-- **显式传模型 / 档位参数**：各端传法见对应 `references/<platform>.md`（CC 通用类型传 `model`、Codex 传 `model` + `reasoning_effort` + `fork_turns="none"`、DSH 解析传 `provider` / `model` / `reasoning_effort`、Antigravity 用内置只读 `research` 传 `Model`）。
+- **显式传模型 / 档位参数**：各端传法见对应 `references/codex.md`、`references/antigravity.md` 或 `references/opencode.md`（Codex 传 `model` + `reasoning_effort` + `fork_turns="none"`、Antigravity 用内置只读 `research` 传 `Model`、OpenCode 跟随当前会话并按 `references/opencode.md` 注明）。
 - **写死「只读不写：不修改任何文件、不提交、不再派生子 agent」** —— 通用类型未必有结构性只读兜底，漏了这句 reviewer 可能静默改工作树。
 
 **② 优先保住独立 context**。模型、思考档、结构性只读是否保住，按实际工具参数与限制逐项报告，不按交互 / 无人值守环境猜测。③ 丢失独立 context，必须显著说明。
@@ -105,20 +104,20 @@ review 的对象是**整个工作树的全部改动** —— `/commit` 调本 sk
 **降级门槛（三条硬规则，任一不满足就不许降）**：
 
 1. **先真核验一次。** 要么**实际发起过一次子 agent 调用并失败**，要么**核对确认子 agent 工具不在当前工具列表里**（受限环境下无从发起，核对工具列表就是那次实际核验）—— 两者都是可复述的实际观察。纯推断（「我判断它起不来 / 不该调」）不构成理由。
-2. **只有能力缺失才算失败。** 穷举：子 agent 工具不在当前工具列表里、调用直接报错、子 agent 起不来、返回的不是 finding 列表。**策略类指令一律不算** —— 「除非用户要求否则别调 Agent / 别用 workflow」这类平台通用系统提示，在用户走 `/commit` / `/review-loop` 时**条件已被满足**（宪法要求 commit 前委派独立 context reviewer，这就是那个 user request），它是策略约束、不是能力缺失。**DSH 子 agent 路由被 Session 策略拒绝也不算**（见 `references/dsh.md`），先进路由解析重试。真拿不准 → **停机问人**，不许自己挑降级路径：在代价不同、计划未预先授权的方案间替人类选择是方向性决策。
+2. **只有能力缺失才算失败。** 穷举：子 agent 工具不在当前工具列表里、调用直接报错、子 agent 起不来、返回的不是 finding 列表。**策略类指令一律不算** —— 「除非用户要求否则别调 Agent / 别用 workflow」这类平台通用系统提示，在用户走 `/commit` / `/review-loop` 时**条件已被满足**（宪法要求 commit 前委派独立 context reviewer，这就是那个 user request），它是策略约束、不是能力缺失。真拿不准 → **停机问人**，不许自己挑降级路径：在代价不同、计划未预先授权的方案间替人类选择是方向性决策。
 3. **一次只降一档，门槛逐档适用。** 核验到 ① 失败只授权你走 ②；要再落到 ③，必须**对 ② 另做一次核验**（通用子 agent 也起不来）。**「① 起不来」永远不构成走 ③ 的理由**。
 
 **无人值守例外**：云端 routine 等无人在环的会话**没有「停机问人」这个选项** —— 判不准时按降级处理，并在留痕里写明「门槛判定存疑」及实际观察到的表现。挂起等于整次运行报废，比一次留痕充分的降级更糟。
 
 降级后**角度覆盖不打折**：② 由主会话读 `references/angles.md`、把对应小节**逐字原文**转给每个 reviewer；③ 由主会话自己逐角度过一遍 diff。两者都用同一套置信 rubric 过滤，并在结果**顶部显著标注** —— **两档的标注不通用，别混用**：
 
-> **②** ⚠ 本次编队降级为**通用 agent 类型** —— 独立 context 未失，`model` 已按当前端的编队配置解析（DSH 为路由跟随主会话）、只读已由委派 prompt 约束；能力损失逐项按实报告：CC 通用类型可能未固定 effort；Codex 支持参数且已传入时不能声称 effort 丢失；DSH 已显式传参时同样不能声称丢失，但目标档未拿到要按 `references/dsh.md` 写明；各端通用 reviewer 的只读均可能仅由任务书约束。
+> **②** ⚠ 本次编队降级为**通用 agent 类型** —— 独立 context 未失，`model` 已按当前端的编队配置解析（OpenCode 跟随当前会话）、只读已由委派 prompt 约束；能力损失逐项按实报告：Codex 支持参数且已传入时不能声称 effort 丢失；Antigravity 与 OpenCode 平台无独立 effort 参数或未固定时如实注明；各端通用 reviewer 的只读均可能仅由任务书约束。
 > 降级原因：<那次调用失败的实际表现：报错原文>
 
 > **③** ⚠ 本次为**主会话结构化自审**（未经独立 context 把关）—— 开发对话的先入之见在场，难复现问题极易漏判。另需告知用户「主 context 会因此增大」。
 > 降级原因：<① 与 ② **各自**失败的实际表现：报错原文 / 工具确实不在列表>
 
-**留痕必须带证据**：降级标注只写结论不算数，要附那次核验的实际表现。落点：commit message（由 `/commit` 第 7 步写入）；不另写 `REVIEW.md`，其余进对话输出。**写不出证据，本身就说明不该降级** —— 此时的正解是回去把委派做完，**绝不是编一次没发生过的调用来填这一栏**。
+**留痕必须带证据**：降级标注只写结论不算数，要附那次核验的实际表现。落点：commit message（由 `/commit` 第 6 步写入）；不另写 `REVIEW.md`，其余进对话输出。**写不出证据，本身就说明不该降级** —— 此时的正解是回去把委派做完，**绝不是编一次没发生过的调用来填这一栏**。
 
 **绝不静默跳过。**
 
@@ -187,7 +186,7 @@ review 的对象是**整个工作树的全部改动** —— `/commit` 调本 sk
 ## 明确不做
 
 - **不做提交动作**：只把 diff review 到 clean，`git commit` 由 `/commit` 完成。
-- **不调 CC 内置 `/code-review`**（缘由见 `references/rationale.md` §2）。人工手输仍可自行使用。
+- **不调平台内置 `/code-review`**（缘由见 `references/rationale.md` §2）。人工手输仍可自行使用。
 - **不自动引入跨模型第二意见**：需要时由用户决定（设计边界见 `references/rationale.md` §3）。
 - **不另建敏感文件隔离机制**：使用当前平台既有权限，不宣称任务书限制等于工具强制隔离；不向 review 输入提交密钥。
 - **不做「每次 stop 都触发」**：由「commit 前触发」界定边界，收敛即停。

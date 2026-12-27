@@ -1,8 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# 自动检测仓库根目录
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# 自动检测仓库物理根目录（解软链，避免经 ~/.coding-agent/global-repo/install.sh 调用时造出 ELOOP 自指软链）
+_CCG_SELF="${BASH_SOURCE[0]}"
+while [ -L "$_CCG_SELF" ]; do
+    _CCG_LINK="$(readlink "$_CCG_SELF")"
+    case "$_CCG_LINK" in
+        /*) _CCG_SELF="$_CCG_LINK" ;;
+        *)  _CCG_SELF="$(cd "$(dirname "$_CCG_SELF")" && pwd)/$_CCG_LINK" ;;
+    esac
+done
+REPO_DIR="$(cd "$(dirname "$_CCG_SELF")" && pwd -P)"
 
 # 颜色输出
 GREEN='\033[0;32m'
@@ -14,137 +22,9 @@ info()    { echo -e "${BLUE}[INFO]${NC} $*"; }
 success() { echo -e "${GREEN}[OK]${NC}   $*"; }
 warn()    { echo -e "${YELLOW}[WARN]${NC} $*"; }
 
-# 由本仓库管理的 hook 条目，command 末尾必须带这条 bash 注释作为身份标记。
-# 完整格式（严格匹配）：# @coding-agent-config:<hook-name>（兼容旧项目标记）
-# 例如历史条目：... # @coding-agent-config:fix-after-edit
-#
-# 模型：把 settings.json 里所有带此标记的 hook 条目看作"由本仓库管理的 hook 集合"，
-# 用 hook-name 唯一标识。每次 install 做集合差分：
-#   - 旧 ∩ 新（同名）  → 用基线版本替换（字段变化也覆盖）
-#   - 旧 \ 新（仅旧有）→ 删除
-#   - 新 \ 旧（仅新有）→ 新增
-# 实现上等价于：剔除所有 managed 条目 → 合并基线 → 集合天然就等于基线 managed 集合。
-# 用户手动添加的 hook（不带此标记）始终保留。
-MANAGED_MARKER_REGEX="# *@(claude-code-global|coding-agent-config):[A-Za-z0-9_-]+"
-
 # Codex config.toml 的托管块由一对 marker 注释包裹，整块由 install.sh 重写。
 TOML_MARKER_BEGIN="# >>> coding-agent-config managed >>>"
 TOML_MARKER_END="# <<< coding-agent-config managed <<<"
-
-# 从 settings JSON 提取所有 managed hook 的 name 列表（去重排序），输出空格分隔字符串
-# 用法: list_managed_names <json-file>
-list_managed_names() {
-    local file="$1"
-    [ -f "$file" ] || { echo ""; return; }
-    jq -r '
-      [
-        .hooks // {} | to_entries[].value[]?.hooks[]?
-        | (.command // "")
-        | select(test("# *@(claude-code-global|coding-agent-config):[A-Za-z0-9_-]+"))
-        | capture("# *@(claude-code-global|coding-agent-config):(?<n>[A-Za-z0-9_-]+)").n
-      ] | unique | join(" ")
-    ' "$file" 2>/dev/null || echo ""
-}
-
-# 合并基线 JSON 配置进本地配置文件（非破坏性）
-# 策略：
-#   1. 计算 managed name 集合差分（旧/新 → added/removed/replaced），打印日志
-#   2. 剔除 dst 中所有 .hooks.<event>[].hooks[] 中 command 匹配 MANAGED_MARKER_REGEX 的条目
-#      连带空掉的 matcher 和 event 一并清理
-#   3. 与基线递归合并：object 递归 / array 并集去重 / 标量仓库胜出 / null 视为未设置
-#      合并后 managed 集合天然等于基线
-# 用法: merge_settings <基线JSON> <目标JSON>
-merge_settings() {
-    local src="$1"
-    local dst="$2"
-    local name
-    name="$(basename "$dst")"
-
-    # 依赖 jq
-    if ! command -v jq >/dev/null 2>&1; then
-        warn "未找到 jq，跳过合并 ${name}（macOS 自带；其他系统请用包管理器安装）"
-        return
-    fi
-
-    # 本地没有：直接复制（不是软链接，本机需自行编辑）
-    if [ ! -f "$dst" ]; then
-        cp "$src" "$dst"
-        success "已创建 ${name}（从 $(basename "$src") 初始化）"
-        local src_managed
-        src_managed="$(list_managed_names "$src")"
-        if [ -n "$src_managed" ]; then
-            info "  managed hooks 新增: $src_managed"
-        fi
-        return 0
-    fi
-
-    # Step 1: 计算 managed name 集合差分并打印
-    local old_names new_names
-    old_names="$(list_managed_names "$dst")"
-    new_names="$(list_managed_names "$src")"
-    if [ -n "$old_names" ] || [ -n "$new_names" ]; then
-        local added removed replaced
-        added="$(comm -13 <(echo "$old_names" | tr ' ' '\n' | sort -u) <(echo "$new_names" | tr ' ' '\n' | sort -u) | tr '\n' ' ' | sed 's/ *$//')"
-        removed="$(comm -23 <(echo "$old_names" | tr ' ' '\n' | sort -u) <(echo "$new_names" | tr ' ' '\n' | sort -u) | tr '\n' ' ' | sed 's/ *$//')"
-        replaced="$(comm -12 <(echo "$old_names" | tr ' ' '\n' | sort -u) <(echo "$new_names" | tr ' ' '\n' | sort -u) | tr '\n' ' ' | sed 's/ *$//')"
-        info "managed hooks 集合差分："
-        [ -n "$replaced" ] && info "  替换（同名覆盖）: $replaced"
-        [ -n "$added"    ] && info "  新增: $added"
-        [ -n "$removed"  ] && info "  删除: $removed"
-    fi
-
-    # Step 2: 剔除 dst 中所有 managed 条目（command 匹配 MANAGED_MARKER_REGEX）
-    local pruned
-    pruned="$(jq --arg re "$MANAGED_MARKER_REGEX" '
-      if (.hooks | type) == "object" then
-        (.hooks | length) as $before_len |
-        .hooks |= (
-          with_entries(
-            .value |= (
-              map(.hooks |= map(select(((.command // "") | test($re)) | not)))
-              | map(select((.hooks // []) | length > 0))
-            )
-          )
-          | with_entries(select(.value | length > 0))
-        ) |
-        if $before_len > 0 and (.hooks | length) == 0 then del(.hooks) else . end
-      else . end
-    ' "$dst")"
-
-    # Step 3: 把 pruned 与基线递归合并
-    # 注意：jq 函数参数是"滤镜表达式"，调用处会重新对当前 . 求值——
-    # 在 reduce 内部 . 会变成累加器，导致 a[$k] 被解成"索引累加器"而报错。
-    # 所以先用 `a as $a | b as $b` 把两侧绑定成真值再递归。
-    local merged
-    merged="$(jq -n --argjson a "$pruned" --slurpfile b "$src" '
-      def merge(a; b):
-        a as $a | b as $b |
-        if   ($a|type)=="object" and ($b|type)=="object" then
-          reduce (($a|keys_unsorted)+($b|keys_unsorted)|unique)[] as $k
-            ({}; .[$k] = merge($a[$k]; $b[$k]))
-        elif ($a|type)=="array"  and ($b|type)=="array"  then
-          ($a + $b) | unique
-        elif $b == null then $a
-        else $b
-        end;
-      merge($a; $b[0])
-    ')"
-
-    # 等价性检查：把当前文件也过一遍 jq 规范化，再和合并结果比较，避免因空白差异误报变化
-    local current
-    current="$(jq '.' "$dst")"
-    if [ "$merged" = "$current" ]; then
-        info "已跳过 ${name}（内容已包含基线）"
-        return
-    fi
-
-    # 真的变了：备份后写入
-    local ts
-    ts="$(date +%Y%m%d-%H%M%S)"
-    cp "$dst" "${dst}.bak.${ts}"
-    printf '%s\n' "$merged" > "$dst"
-    success "已合并 ${name}（备份：${name}.bak.${ts}）"
-}
 
 # 从一个文件中提取 marker 块（含首尾 marker 行本身），输出到 stdout
 # 用法: extract_toml_block <file>
@@ -273,6 +153,11 @@ link_item() {
     local dst="$2"
     local name
     name="$(basename "$dst")"
+
+    if [ "$src" = "$dst" ]; then
+        warn "跳过自指软链接：$dst"
+        return
+    fi
 
     if [ -L "$dst" ]; then
         local current_target
@@ -411,11 +296,13 @@ deploy_shared() {
             unlink_legacy_dir "$shared/$name" "$name"
         fi
     done
-    link_item "$REPO_DIR" "$shared/global-repo"
+    if [ "$REPO_DIR" != "$shared/global-repo" ]; then
+        link_item "$REPO_DIR" "$shared/global-repo"
+    fi
 }
 
 # 退役或停止默认注册的技能：清理本仓软链且不再注册到各端发现入口。
-RETIRED_SKILLS=(design devtree)
+RETIRED_SKILLS=(design devtree routine-dev routine-slim)
 is_retired_skill() {
     local candidate="$1" retired_name
     for retired_name in "${RETIRED_SKILLS[@]}"; do
@@ -424,26 +311,39 @@ is_retired_skill() {
     return 1
 }
 
-# 只移除能认出属于本仓的旧技能软链，不触碰第三方技能或真实目录。
-deploy_skills() {
-    local dst="$1" legacy="${2:-}" skill_dir skill_name retired_name
-    mkdir -p "$dst"
-    local retired target owner
+cleanup_retired_skills() {
+    local dir="$1" retired_name retired target owner
+    [ -d "$dir" ] || return 0
     for retired_name in "${RETIRED_SKILLS[@]}"; do
-        for retired in "$dst/$retired_name" ${legacy:+"$legacy/$retired_name"}; do
-            [ -L "$retired" ] || continue
-            target="$(readlink "$retired")"
-            case "$target" in
-            /*/skills/"$retired_name") owner="${target%/skills/"$retired_name"}" ;;
-            *) continue ;;
-            esac
-            if [ "$owner" = "$HOME/.coding-agent" ] || [ "$owner" = "$REPO_DIR" ] ||
-               printf '%s\n' "$CCG_MANAGED_ROOTS" | grep -Fxq -- "$owner"; then
+        retired="$dir/$retired_name"
+        [ -L "$retired" ] || continue
+        target="$(readlink "$retired")"
+        case "$target" in
+        /*/skills/"$retired_name") owner="${target%/skills/"$retired_name"}" ;;
+        *) continue ;;
+        esac
+        if [ "$owner" = "$HOME/.coding-agent" ] || [ "$owner" = "$REPO_DIR" ] ||
+           printf '%s\n' "$CCG_MANAGED_ROOTS" | grep -Fxq -- "$owner"; then
+            rm -f "$retired"
+            info "已清理退役技能：$retired"
+        elif [ -d "$owner" ]; then
+            local owner_phys
+            owner_phys="$(cd "$owner" 2>/dev/null && pwd -P || true)"
+            if [ -n "$owner_phys" ] && { [ "$owner_phys" = "$HOME/.coding-agent" ] || [ "$owner_phys" = "$REPO_DIR" ] ||
+               printf '%s\n' "$CCG_MANAGED_ROOTS" | grep -Fxq -- "$owner_phys"; }; then
                 rm -f "$retired"
                 info "已清理退役技能：$retired"
             fi
-        done
+        fi
     done
+}
+
+# 只移除能认出属于本仓的旧技能软链，不触碰第三方技能或真实目录。
+deploy_skills() {
+    local dst="$1" legacy="${2:-}" skill_dir skill_name
+    mkdir -p "$dst"
+    cleanup_retired_skills "$dst"
+    [ -z "$legacy" ] || cleanup_retired_skills "$legacy"
     if [ -n "$legacy" ]; then
         for skill_dir in "$legacy"/*; do
             [ -L "$skill_dir" ] || continue
@@ -495,8 +395,9 @@ migrate_legacy_codex_hooks() {
             echo "[ERROR] 迁移旧 hooks.json 需要 jq，请安装后重试" >&2
             return 1
         fi
-        tmp="$(mktemp)"
-        if ! jq '
+        tmp="$(mktemp "$(dirname "$dst")/.hooks.tmp.XXXXXX")"
+        # Apple /usr/bin/jq 1.6 对语法错误 JSON 会打印报错却返回 0；先用 --slurpfile 校验语法。
+        if ! jq -n --slurpfile _ "$dst" 'empty' >/dev/null || ! jq '
             if .hooks.PostToolUse then
                 .hooks.PostToolUse |= (
                     map(. as $old | .hooks |= map(select(((.command // "") |
@@ -511,15 +412,16 @@ migrate_legacy_codex_hooks() {
         if [ "$(jq -c . "$dst")" != "$(jq -c . "$tmp")" ]; then
             ts="$(date +%Y%m%d-%H%M%S)"
             cp "$dst" "${dst}.bak.${ts}"
-            cat "$tmp" > "$dst"
+            mv "$tmp" "$dst"
             success "已迁移旧 hooks.json 中的本仓 hook（备份：hooks.json.bak.${ts}）"
+        else
+            rm -f "$tmp"
         fi
-        rm -f "$tmp"
     fi
 
     dst="$agent_home/config.toml"
     [ -f "$dst" ] || return 0
-    tmp="$(mktemp)"
+    tmp="$(mktemp "$(dirname "$dst")/.config.tmp.XXXXXX")"
     awk -v home="$HOME" -v agent="$agent_home" '
         function flush() {
             if (!(group && matcher == 1 && command == 1 && timeout == 1 && !other)) printf "%s", block
@@ -563,10 +465,11 @@ migrate_legacy_codex_hooks() {
     if ! cmp -s "$dst" "$tmp"; then
         ts="$(date +%Y%m%d-%H%M%S)"
         cp "$dst" "${dst}.bak.${ts}.legacy-hooks"
-        cat "$tmp" > "$dst"
+        mv "$tmp" "$dst"
         success "已清理 config.toml 中的旧式本仓 hook（已备份）"
+    else
+        rm -f "$tmp"
     fi
-    rm -f "$tmp"
 }
 
 deploy_codex() {
@@ -580,50 +483,197 @@ deploy_codex() {
     seed_codex_doc_budget "$agent_home/config.toml"
 }
 
-# Claude Code 仅在已有安装时保留兼容入口，不是 Codex 的运行前提。
-deploy_claude_compat() {
-    local agent_home="$HOME/.claude"
-    [ -d "$agent_home" ] || return 0
-    link_item "$REPO_DIR/GLOBAL_AGENTS.md" "$agent_home/CLAUDE.md"
-    deploy_skills "$agent_home/skills"
-    unlink_legacy_dir "$agent_home/rules"
-    unlink_legacy_dir "$agent_home/skills/routine-docs" "skills/routine-docs"
-    [ ! -d "$REPO_DIR/agents" ] || link_item "$REPO_DIR/agents" "$agent_home/agents"
-    merge_settings "$REPO_DIR/settings.base.json" "$agent_home/settings.json"
+cleanup_managed_skill_links() {
+    local dir="$1" link target skill_name owner
+    [ -d "$dir" ] || return 0
+    for link in "$dir"/*; do
+        [ -L "$link" ] || continue
+        skill_name="$(basename "$link")"
+        target="$(readlink "$link" 2>/dev/null || continue)"
+        case "$target" in
+        /*/skills/"$skill_name")
+            owner="${target%/skills/"$skill_name"}"
+            if [ "$owner" = "$HOME/.coding-agent" ] || ccg_is_managed_root "$owner"; then
+                rm -f "$link"
+                info "已清理退役端技能软链：$link"
+            fi
+            ;;
+        esac
+    done
 }
 
-# DeepSeek Harness 复用共享 agents 根，不单独投影技能目录：
-#   - 技能已由 deploy_codex 逐技能链到 ~/.agents/skills/，DSH 默认扫描该根（rank 500）。
-#   - 全局规则入口 ~/.agents/AGENTS.md 是 DSH 用户全局指令链的第二环（第一环是 $DSH_HOME/AGENTS.md）。
-#     写共享根一份即可，避免同一份规则在 ~/.dsh 下出现第二个 owner。
-# 只在 DSH 已安装时部署：没有 ~/.dsh 的机器不需要这条入口。
-# 识别失败/误判的代价仅是多一条指向本仓的共享根软链，删除即可。
-deploy_dsh() {
+# 清理已退役 CC 的 ~/.claude/settings.json 中残留的本仓托管 fix-after-edit hook；不创建文件、不碰用户规则。
+cleanup_legacy_claude_hooks() {
+    local dst="$1/settings.json" tmp ts
+    [ -f "$dst" ] || return 0
+    if ! command -v jq >/dev/null 2>&1; then
+        warn "未找到 jq，跳过清理 ${dst} 中的旧托管 hook"
+        return 0
+    fi
+    tmp="$(mktemp "$(dirname "$dst")/.settings.tmp.XXXXXX")"
+    if ! jq -n --slurpfile _ "$dst" 'empty' >/dev/null || ! jq '
+      if (.hooks | type) == "object" then
+        (.hooks | length) as $before_len |
+        .hooks |= (
+          with_entries(
+            .value |= (
+              map(.hooks |= map(select(((.command // "") |
+                test("# *@(claude-code-global|coding-agent-config):fix-after-edit([[:space:]]|$)")) | not)))
+              | map(select((.hooks // []) | length > 0))
+            )
+          )
+          | with_entries(select(.value | length > 0))
+        ) |
+        if $before_len > 0 and (.hooks | length) == 0 then del(.hooks) else . end
+      else . end
+    ' "$dst" > "$tmp"; then
+        rm -f "$tmp"
+        echo "[ERROR] ${dst} 不是合法 JSON，已中止清理（未覆盖原文件）" >&2
+        return 1
+    fi
+    if [ "$(jq -c . "$dst")" != "$(jq -c . "$tmp")" ]; then
+        ts="$(date +%Y%m%d-%H%M%S)"
+        cp "$dst" "${dst}.bak.${ts}"
+        mv "$tmp" "$dst"
+        success "已清理 ${dst} 中的旧托管 hook（备份：settings.json.bak.${ts}）"
+    else
+        rm -f "$tmp"
+    fi
+}
+
+# 清理已退役的 Claude Code 与 DSH 本仓托管软链，保留用户文件、自定义 settings.json 与第三方软链。
+retire_legacy_platforms() {
     local agents_home="${DSH_AGENTS_HOME:-$HOME/.agents}"
-    [ -d "${DSH_HOME:-$HOME/.dsh}" ] || return 0
-    mkdir -p "$agents_home"
-    link_item "$REPO_DIR/GLOBAL_AGENTS.md" "$agents_home/AGENTS.md"
-    # 覆盖 DSH_AGENTS_HOME 时，DSH 的技能根也随之改到 <agentsHome>/skills；
-    # 默认根的技能已由 deploy_codex 部署，这里只在自定义根时补一份，避免重复投影。
-    [ "$agents_home" = "$HOME/.agents" ] || deploy_skills "$agents_home/skills"
+    unlink_legacy_dir "$agents_home/AGENTS.md" "GLOBAL_AGENTS.md"
+    if [ "$agents_home" != "$HOME/.agents" ] && [ -d "$agents_home/skills" ]; then
+        cleanup_managed_skill_links "$agents_home/skills"
+    fi
+
+    local claude_home="$HOME/.claude"
+    [ -d "$claude_home" ] || return 0
+    unlink_legacy_dir "$claude_home/CLAUDE.md" "GLOBAL_AGENTS.md"
+    unlink_legacy_dir "$claude_home/rules"
+    cleanup_managed_skill_links "$claude_home/skills"
+
+    local rel link target owner file
+    for rel in agents scripts templates playbooks hooks global-repo; do
+        link="$claude_home/$rel"
+        if [ -L "$link" ]; then
+            target="$(readlink "$link" 2>/dev/null || continue)"
+            case "$target" in /*) ;; *) continue ;; esac
+            if [ "$rel" = global-repo ]; then
+                owner="$target"
+            else
+                case "$target" in */"$rel") owner="${target%/"$rel"}" ;; *) continue ;; esac
+            fi
+            if [ "$owner" = "$HOME/.coding-agent" ] || ccg_is_managed_root "$owner"; then
+                rm -f "$link"
+                info "已清理退役的 ${link}"
+            fi
+        elif [ -d "$link" ] && { [ "$rel" = scripts ] || [ "$rel" = hooks ]; }; then
+            for file in "$link"/*; do
+                [ -L "$file" ] || continue
+                target="$(readlink "$file" 2>/dev/null || continue)"
+                case "$target" in /*) ;; *) continue ;; esac
+                case "$target" in */"$rel"/"$(basename "$file")") owner="${target%/"$rel"/"$(basename "$file")"}" ;; *) continue ;; esac
+                if [ "$rel" = hooks ] && [ "$(basename "$file")" != "fix-after-edit.sh" ]; then
+                    continue
+                fi
+                if [ "$owner" = "$HOME/.coding-agent" ] || ccg_is_managed_root "$owner"; then
+                    rm -f "$file"
+                    info "已清理退役的 ${file}"
+                fi
+            done
+        fi
+    done
+
+    cleanup_legacy_claude_hooks "$claude_home"
 }
 
 # Google Antigravity 全局配置根为 ~/.gemini/config/（不扫描 ~/.agents/skills/）：
 #   - 全局规则：~/.gemini/config/AGENTS.md（独立文件，无需 frontmatter，常驻加载）
 #   - 全局技能：~/.gemini/config/skills/<skill-name>（逐技能软链到 ~/.coding-agent/skills/）
-#   - 项目规则：Antigravity 原生读取仓库 AGENTS.md，不需要兼容包装文件。
-# 只在检测到 Antigravity（App/IDE、CLI 或全局配置根）时部署，避免污染未安装机器。
+#   - 项目规则：Antigravity 原生读取仓库 AGENTS.md。
+# 检测到 Antigravity 目录或 agy CLI 时部署，避免污染未安装机器。
 deploy_antigravity() {
     local config_home="${ANTIGRAVITY_CONFIG_HOME:-$HOME/.gemini/config}"
     local ag_home="${ANTIGRAVITY_HOME:-$HOME/.gemini/antigravity}"
     if [ ! -d "$config_home" ] &&
        [ ! -d "$ag_home" ] &&
-       [ ! -d "$HOME/.gemini/antigravity-cli" ]; then
+       [ ! -d "$HOME/.gemini/antigravity-cli" ] &&
+       ! command -v agy >/dev/null 2>&1; then
         return 0
     fi
     mkdir -p "$config_home"
     link_item "$REPO_DIR/GLOBAL_AGENTS.md" "$config_home/AGENTS.md"
     deploy_skills "$config_home/skills"
+}
+
+# OpenCode 全局规则位于 ~/.config/opencode/AGENTS.md，全局技能直接复用 ~/.agents/skills/。
+deploy_opencode() {
+    local config_home="${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}"
+    if [ ! -d "$config_home" ] &&
+       [ ! -d "$HOME/.opencode" ] &&
+       ! command -v opencode >/dev/null 2>&1 &&
+       ! command -v opencode2 >/dev/null 2>&1; then
+        return 0
+    fi
+    mkdir -p "$config_home"
+    link_item "$REPO_DIR/GLOBAL_AGENTS.md" "$config_home/AGENTS.md"
+    if [ -d "$config_home/skills" ]; then
+        cleanup_retired_skills "$config_home/skills"
+    fi
+}
+
+is_orca_bundled_skill() {
+    case "$1" in
+    orca-*|orchestration|jira-tickets|linear-tickets) return 0 ;;
+    *) return 1 ;;
+    esac
+}
+
+# 扫描各端技能根下未纳入本仓同步、且非 Orca 内置的本地野生技能（只读不改）。
+find_unmanaged_skills() {
+    local roots=("$@")
+    if [ "${#roots[@]}" -eq 0 ]; then
+        roots=(
+            "$HOME/.agents/skills"
+            "${ANTIGRAVITY_CONFIG_HOME:-$HOME/.gemini/config}/skills"
+            "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}/skills"
+        )
+    fi
+    local root entry skill_name target owner
+    for root in "${roots[@]}"; do
+        [ -d "$root" ] || continue
+        for entry in "$root"/*; do
+            [ -e "$entry" ] || [ -L "$entry" ] || continue
+            skill_name="$(basename "$entry")"
+            is_orca_bundled_skill "$skill_name" && continue
+            [ -f "$entry/SKILL.md" ] || continue
+            if [ -L "$entry" ]; then
+                target="$(readlink "$entry" 2>/dev/null || continue)"
+                case "$target" in
+                /*/skills/"$skill_name")
+                    owner="${target%/skills/"$skill_name"}"
+                    if [ "$owner" = "$HOME/.coding-agent" ] || ccg_is_managed_root "$owner"; then
+                        continue
+                    fi
+                    ;;
+                esac
+            fi
+            printf '%s\n' "$entry"
+        done
+    done | awk '!seen[$0]++'
+}
+
+report_unmanaged_skills() {
+    local unmanaged line
+    unmanaged="$(find_unmanaged_skills)"
+    [ -n "$unmanaged" ] || return 0
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        warn "发现未纳入跨设备同步的本地技能: ${line}（可在会话中用 /remember --adopt 收编）"
+    done <<< "$unmanaged"
 }
 
 # 判断目录是否位于 git linked worktree 内（主 checkout、非 git 目录都返回非 0）。
@@ -672,12 +722,11 @@ info "仓库目录: $REPO_DIR"
 ccg_discover_managed_roots
 deploy_shared
 deploy_codex
-deploy_claude_compat
-deploy_dsh
 deploy_antigravity
+deploy_opencode
+retire_legacy_platforms
 ccg_repair_legacy_resources "${CODEX_HOME:-$HOME/.codex}"
 [ "${CODEX_HOME:-$HOME/.codex}" = "$HOME/.codex" ] || ccg_repair_legacy_resources "$HOME/.codex"
-[ ! -d "$HOME/.claude" ] || ccg_repair_legacy_resources "$HOME/.claude"
 
 # 用户可配置项：seed 真实配置 + 应用偏好（全局一次，与具体 agent 端无关）
 # 机制见 scripts/user-config.sh 与 docs/27-用户可配置项机制/DESIGN.md
@@ -715,6 +764,7 @@ if [ -x "$REPO_DIR/scheduler/install.sh" ]; then
 fi
 
 echo ""
+report_unmanaged_skills
 echo "=============================="
 echo " 安装完成"
 echo "=============================="

@@ -8,7 +8,7 @@
 
 ## 2. 自持 review 流程
 
-自动路径使用本技能和原生子 agent，不依赖 CC 内置 `/code-review` 的可调用性。人工仍可使用该入口；它不替代本流程的基线与结果契约。
+自动路径使用本技能和原生子 agent，不依赖平台内置 `/code-review` 的可调用性。人工仍可使用该入口；它不替代本流程的基线与结果契约。
 
 ## 3. 独立 context 的局限
 
@@ -28,6 +28,4 @@
 
 ## 7. 平台编队形态
 
-四端（Codex、Claude Code、DSH、Antigravity）统一采用「主会话直启并行 reviewer、主会话汇总」的扁平编队，不再额外起独立的 orchestrator 子 agent。每个角度的审查仍在独立子 agent context 中完成，角度清单、模型 / 思考档配置、置信 rubric、两轮留痕与降级门槛保持不变；将去重与置信打分留在主会话可省去一层子 agent 与串行中转、消除嵌套扇出失败面，且主会话原本在 Step 6.1 就要复核证据。各端具体的委派工具、参数传法与降级细则拆在 `references/{codex,cc,dsh,antigravity}.md` 按需加载。
-
-DSH 的 reviewer 路由跟随主会话：没有 model-selection 策略时，显式选路只允许母对话当前路由，那条拒绝属路由解析问题，不进降级链，也不能拿它换掉独立 context。路由没有目标档时取它最高可用档并写进结果，不宣称「无减配」；这是路由能力的上限，按既定回退执行，不属于第 4 节说的临时减配。
+三端（Codex、Antigravity、OpenCode）统一采用「主会话直启并行 reviewer、主会话汇总」的扁平编队，不再额外起独立的 orchestrator 子 agent。每个角度的审查仍在独立子 agent context 中完成，角度清单、模型 / 思考档配置、置信 rubric、两轮留痕与降级门槛保持不变；将去重与置信打分留在主会话可省去一层子 agent 与串行中转、消除嵌套扇出失败面，且主会话原本在 Step 6.1 就要复核证据。各端具体的委派工具、参数传法与降级细则拆在 `references/codex.md`、`references/antigravity.md`、`references/opencode.md` 按需加载。

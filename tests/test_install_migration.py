@@ -21,7 +21,7 @@ class InstallMigrationTest(unittest.TestCase):
         self.repo = self.root / 'repo'
         self.repo.mkdir()
         for name in ('install.sh', 'GLOBAL_AGENTS.md', 'codex.config.base.toml',
-                     'settings.base.json', 'user.config.example.env', 'uv.config.base.toml',
+                     'user.config.example.env', 'uv.config.base.toml',
                      'scripts', 'skills', 'templates', 'playbooks', 'agents'):
             src = REPO / name
             if src.is_dir():
@@ -44,7 +44,8 @@ class InstallMigrationTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.home / '.coding-agent/hooks'))
         self.assertTrue((self.home / '.agents/skills/start').is_symlink())
         self.assertFalse(os.path.lexists(self.home / '.agents/skills/devtree'))
-        self.assertTrue((self.repo / 'skills/devtree/SKILL.md').is_file())
+        self.assertFalse(os.path.lexists(self.home / '.agents/skills/routine-dev'))
+        self.assertFalse(os.path.lexists(self.home / '.agents/skills/routine-slim'))
         self.assertTrue((self.home / '.codex/AGENTS.md').is_symlink())
         config = tomllib.loads((self.home / '.codex/config.toml').read_text())
         self.assertNotIn('hooks', config)
@@ -221,7 +222,7 @@ class InstallMigrationTest(unittest.TestCase):
         env = dict(self.env, GIT_AUTHOR_NAME='Sandbox',
                    GIT_AUTHOR_EMAIL='sandbox@example.invalid', GIT_COMMITTER_NAME='Sandbox',
                    GIT_COMMITTER_EMAIL='sandbox@example.invalid')
-        for args in (['init', '-b', 'master'], ['add', 'install.sh'], ['commit', '-m', 'fixture']):
+        for args in (['init', '-b', 'master'], ['add', '.'], ['commit', '-m', 'fixture']):
             subprocess.run(['git', '-C', str(self.repo), *args], env=env,
                            capture_output=True, check=True)
         subprocess.run(['bash', str(self.home / '.coding-agent/scripts/auto-update.sh')],
@@ -288,53 +289,75 @@ class InstallMigrationTest(unittest.TestCase):
                 self.assertEqual(before, dst.read_text())
                 self.assertEqual(backups, list(agent.glob('config.toml.bak.*')))
 
-    def test_claude_fresh_and_upgrade_retires_managed_hook_preserves_custom(self):
+    def test_upgrade_cleans_retired_claude_and_dsh_links_preserving_user_files(self):
+        shared = self.home / '.coding-agent'
         claude = self.home / '.claude'
-        claude.mkdir()
-        self.install()
-        settings = json.loads((claude / 'settings.json').read_text())
-        self.assertNotIn('hooks', settings)
-        self.assertTrue((claude / 'skills/start').is_symlink())
-        self.assertFalse(os.path.lexists(claude / 'skills/devtree'))
-
-        # Upgrade with managed hook only -> hooks key removed cleanly and idempotently
-        for marker in ('claude-code-global', 'coding-agent-config'):
-            with self.subTest(case='managed-only', marker=marker):
-                dst = claude / 'settings.json'
-                dst.write_text(json.dumps({
-                    'hooks': {'PostToolUse': [{'matcher': 'Edit|MultiEdit|Write', 'hooks': [{
-                        'type': 'command',
-                        'command': f'bash $HOME/.coding-agent/hooks/fix-after-edit.sh # @{marker}:fix-after-edit',
-                        'timeout': 30,
-                    }]}]},
-                    'permissions': {'allow': ['Skill(*)'], 'deny': []},
-                }))
-                self.install()
-                upgraded = json.loads(dst.read_text())
-                self.assertNotIn('hooks', upgraded)
-                backups = list(claude.glob('settings.json.bak.*'))
-                self.assertTrue(backups)
-                before = dst.read_bytes()
-                self.install()
-                self.assertEqual(before, dst.read_bytes())
-                self.assertEqual(backups, list(claude.glob('settings.json.bak.*')))
-
-        # Upgrade with managed hook + custom hook -> only custom hook survives
-        dst = claude / 'settings.json'
+        (claude / 'skills').mkdir(parents=True)
+        (claude / 'CLAUDE.md').symlink_to(self.repo / 'GLOBAL_AGENTS.md')
+        (claude / 'agents').symlink_to(shared / 'agents')
+        (claude / 'rules').symlink_to(self.repo / 'rules')
+        (claude / 'scripts').symlink_to(self.repo / 'scripts')
+        (claude / 'templates').symlink_to(self.repo / 'templates')
+        (claude / 'playbooks').symlink_to(self.repo / 'playbooks')
+        (claude / 'global-repo').symlink_to(self.repo)
+        (claude / 'skills' / 'start').symlink_to(shared / 'skills' / 'start')
+        (claude / 'skills' / 'routine-dev').symlink_to(self.repo / 'skills' / 'routine-dev')
+        custom_skill = claude / 'skills' / 'my-custom'
+        custom_skill.mkdir()
+        (custom_skill / 'SKILL.md').write_text('keep\n')
+        vendor = self.root / 'vendor'
+        (vendor / 'skills' / 'vendor-skill').mkdir(parents=True)
+        (claude / 'skills' / 'vendor-skill').symlink_to(vendor / 'skills' / 'vendor-skill')
         custom_hook = {'type': 'command', 'command': 'echo user-hook'}
-        dst.write_text(json.dumps({
+        settings = claude / 'settings.json'
+        settings.write_text(json.dumps({
+            'permissions': {'allow': ['Skill(*)']},
             'hooks': {'PostToolUse': [{'matcher': 'Edit|MultiEdit|Write', 'hooks': [
                 {'type': 'command', 'command': 'bash $HOME/.coding-agent/hooks/fix-after-edit.sh # @coding-agent-config:fix-after-edit'},
                 custom_hook,
             ]}]},
-            'permissions': {'allow': ['Skill(*)'], 'deny': []},
         }))
+
+        custom_dsh_agents = self.root / 'custom-agents'
+        (custom_dsh_agents / 'skills').mkdir(parents=True)
+        (custom_dsh_agents / 'AGENTS.md').symlink_to(self.repo / 'GLOBAL_AGENTS.md')
+        (custom_dsh_agents / 'skills' / 'start').symlink_to(shared / 'skills' / 'start')
+        (custom_dsh_agents / 'skills' / 'routine-dev').symlink_to(self.repo / 'skills' / 'routine-dev')
+        dsh_custom_skill = custom_dsh_agents / 'skills' / 'user-skill'
+        dsh_custom_skill.mkdir()
+        (dsh_custom_skill / 'SKILL.md').write_text('keep\n')
+
+        self.env['DSH_AGENTS_HOME'] = str(custom_dsh_agents)
         self.install()
-        upgraded = json.loads(dst.read_text())
+
+        for rel in ('CLAUDE.md', 'agents', 'rules', 'scripts', 'templates', 'playbooks', 'global-repo'):
+            self.assertFalse(os.path.lexists(claude / rel), rel)
+        self.assertFalse(os.path.lexists(claude / 'skills' / 'start'))
+        self.assertFalse(os.path.lexists(claude / 'skills' / 'routine-dev'))
+        self.assertFalse(os.path.lexists(custom_dsh_agents / 'AGENTS.md'))
+        self.assertFalse(os.path.lexists(custom_dsh_agents / 'skills' / 'start'))
+        self.assertFalse(os.path.lexists(custom_dsh_agents / 'skills' / 'routine-dev'))
+        self.assertTrue((dsh_custom_skill / 'SKILL.md').is_file())
+        self.assertTrue((custom_skill / 'SKILL.md').is_file())
+        self.assertTrue((claude / 'skills' / 'vendor-skill').is_symlink())
+        upgraded = json.loads(settings.read_text())
+        self.assertEqual(upgraded['permissions'], {'allow': ['Skill(*)']})
         self.assertEqual(upgraded['hooks'], {'PostToolUse': [{'matcher': 'Edit|MultiEdit|Write', 'hooks': [custom_hook]}]})
-        before = dst.read_bytes()
+
+        # Malformed settings.json aborts without overwriting
+        settings.write_text('{ broken')
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.install()
+        self.assertEqual(settings.read_text(), '{ broken')
+
+        # Foreign or regular ~/.agents/AGENTS.md is never removed
+        settings.write_text('{"permissions":{"allow":["Skill(*)"]}}\n')
+        del self.env['DSH_AGENTS_HOME']
+        agents_dir = self.home / '.agents'
+        agents_dir.mkdir(exist_ok=True)
+        (agents_dir / 'AGENTS.md').write_text('user agents rules\n')
         self.install()
-        self.assertEqual(before, dst.read_bytes())
+        self.assertEqual((agents_dir / 'AGENTS.md').read_text(), 'user agents rules\n')
 
     def test_upgrade_cleans_legacy_hooks_symlinks_and_preserves_user_hooks(self):
         shared = self.home / '.coding-agent'

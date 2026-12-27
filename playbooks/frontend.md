@@ -6,7 +6,7 @@
 
 - 使用 npm，默认源为 npmmirror；Biome 负责格式与 lint，TypeScript strict。具体参数和依赖范围以 `templates/react-vite/__subpath__/` 的配置为准，不在本文另存版本基线。
 - 模板使用纯 JSON 的 `biome.json`；如需注释，采用 Biome 支持的 `biome.jsonc`，不要添加伪注释键。配置发现方式见 [Biome 配置](https://biomejs.dev/configuration/configure-biome/)。
-- worktree 的依赖准备和临时软链清理按 `skills/start/references/worktree-create.md`，运行门禁前确认依赖可用。
+- 新 worktree 运行前端门禁前先确认 `frontend/node_modules` 已就绪（可通过 `npm install` 或项目 `orca.yaml` 的 setup 脚本准备），避免把指向其他工作树的临时 `node_modules` 软链误提交。
 
 ## 2. 布局与个人默认值
 

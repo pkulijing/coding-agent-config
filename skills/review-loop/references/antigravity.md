@@ -8,7 +8,7 @@
 
 1. **读取配置**：读取 `~/.coding-agent/agents/antigravity-review.toml`（与 `agents/code-reviewer.md`、重档另读 `code-reviewer-deep.md`、`references/angles.md`）。`invoke_subagent` 只支持 `Model` 档位（`inherit` / `flash_lite` / `flash` / `pro`），无独立 `reasoning_effort` 参数；结果顶部须如实注明「思考档未固定（平台无独立 effort 参数）」。
 2. **主会话先预采集 git 快照**：Antigravity 的 `EnableWriteTools: false` 会同时移除写文件与命令行（shell）工具，子 agent 仅有只读文件检索能力，无法自己跑 `git -C`。因此主会话在委派前先执行 `git rev-parse --show-toplevel`、`git status --short` 与 `git diff`（将完整 diff 写入对话 scratch 文件或内联），列出全部修改 / 未跟踪文件的绝对路径；**重档（角度 ④）**另预采集改动文件的近期 `git log` 快照。
-3. **注册只读 reviewer 角色**：用 `define_subagent` 注册本次需要的只读角色（`SystemPrompt` 传对应 `agents/*.md` 正文，不把 CC frontmatter 当模型配置，并附加一条 Antigravity 运行时补充：在 `EnableWriteTools: false` 无 shell 环境下，用主会话预采集的仓库根与 git status/diff 快照替代 `git -C` 自证与取 diff，以绝对路径 `read_file` 核对仓库文件，不因无 shell 中止）：
+3. **注册只读 reviewer 角色**：用 `define_subagent` 注册本次需要的只读角色（`SystemPrompt` 传对应 `agents/*.md` 正文，并附加一条 Antigravity 运行时补充：在 `EnableWriteTools: false` 无 shell 环境下，用主会话预采集的仓库根与 git status/diff 快照替代 `git -C` 自证与取 diff，以绝对路径 `read_file` 核对仓库文件，不因无 shell 中止）：
    - `code-reviewer`：`EnableWriteTools: false`、`EnableSubagentTools: false`、`EnableMCPTools: false`
    - 重档另注册 `code-reviewer-deep`：`EnableWriteTools: false`、`EnableSubagentTools: false`、`EnableMCPTools: false`
    这提供了**结构性只读**与 reviewer 禁止再扇出。
