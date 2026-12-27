@@ -66,7 +66,7 @@ merge_toml() {
             ts="$(date +%Y%m%d-%H%M%S)"
             cp "$dst" "${dst}.bak.${ts}"
             local merged_file
-            merged_file="$(mktemp)"
+            merged_file="$(mktemp "$(dirname "$dst")/.$(basename "$dst").tmp.XXXXXX")"
             awk -v b="$TOML_MARKER_BEGIN" -v e="$TOML_MARKER_END" '
                 $0 == b || $0 == "# >>> claude-code-global managed >>>" { inblk = 1; next }
                 inblk && ($0 == e || $0 == "# <<< claude-code-global managed <<<") { inblk = 0; next }
@@ -93,8 +93,8 @@ merge_toml() {
         ts="$(date +%Y%m%d-%H%M%S)"
         cp "$dst" "${dst}.bak.${ts}"
         local block_file merged_file
-        block_file="$(mktemp)"
-        merged_file="$(mktemp)"
+        block_file="$(mktemp "$(dirname "$dst")/.$(basename "$dst").block.XXXXXX")"
+        merged_file="$(mktemp "$(dirname "$dst")/.$(basename "$dst").tmp.XXXXXX")"
         printf '%s\n' "$block" > "$block_file"
         awk -v b="$TOML_MARKER_BEGIN" -v e="$TOML_MARKER_END" -v nf="$block_file" '
             $0 == b || $0 == "# >>> claude-code-global managed >>>" {
@@ -489,7 +489,7 @@ deploy_private_skills() {
 seed_codex_doc_budget() {
     local dst="$1" tmp
     grep -qE '^[[:space:]]*project_doc_max_bytes[[:space:]]*=' "$dst" && return 0
-    tmp="$(mktemp)"
+    tmp="$(mktemp "$(dirname "$dst")/.$(basename "$dst").tmp.XXXXXX")"
     printf 'project_doc_max_bytes = 65536\n' > "$tmp"
     cat "$dst" >> "$tmp"
     cp "$dst" "${dst}.bak.$(date +%Y%m%d-%H%M%S).doc-budget"

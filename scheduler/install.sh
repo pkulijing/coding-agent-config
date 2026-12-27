@@ -74,7 +74,7 @@ install_macos() {
     fi
 
     # 先渲染到临时文件,好在落盘前跟已装的那份比对
-    tmp_plist="$(mktemp)"
+    tmp_plist="$(mktemp "$(dirname "$plist_dst")/.plist.tmp.XXXXXX")"
     render_template "$SCHEDULER_DIR/launchd.plist.template" "$tmp_plist"
 
     # 改名迁移时同样不能卸载承载当前进程的旧 job。移除旧 plist，

@@ -6,7 +6,74 @@
 set -uo pipefail
 
 SCRIPT=${1:-"$(cd "$(dirname "$0")" && pwd)/ff-merge.sh"}
-ROOT=$(mktemp -d)
+SCRIPT_DIR_PHYS="$(cd "$(dirname "$0")" && pwd -P)" || exit 1
+REPO_ROOT_PHYS="$(cd "${SCRIPT_DIR_PHYS}/../.." && pwd -P)" || exit 1
+TMP_BASE="${TMPDIR:-/tmp}"
+TMP_BASE="${TMP_BASE%/}"
+[ -n "${TMP_BASE}" ] || TMP_BASE="/tmp"
+[ -d "${TMP_BASE}" ] || {
+  echo "[ERROR] 临时目录根不存在: ${TMP_BASE}" >&2
+  exit 1
+}
+TMP_BASE_PHYS="$(cd "${TMP_BASE}" && pwd -P)" || {
+  echo "[ERROR] 无法解析临时目录根物理路径: ${TMP_BASE}" >&2
+  exit 1
+}
+TMP_BASE_PHYS="${TMP_BASE_PHYS%/}"
+[ -n "${TMP_BASE_PHYS}" ] || TMP_BASE_PHYS="/"
+TMP_PREFIX="${TMP_BASE_PHYS%/}/ccg-ff-merge."
+HOME_PHYS=""
+if [ -n "${HOME:-}" ] && [ -d "${HOME}" ]; then
+  HOME_PHYS="$(cd "${HOME}" 2>/dev/null && pwd -P || true)"
+fi
+is_safe_root_dir() {
+  local target="$1" suffix
+  [ -n "${target}" ] || return 1
+  [ ! -L "${target}" ] || return 1
+  [ -d "${target}" ] || return 1
+  case "${target}" in
+    "${TMP_PREFIX}"*) ;;
+    *) return 1 ;;
+  esac
+  suffix="${target#"${TMP_PREFIX}"}"
+  [ -n "${suffix}" ] || return 1
+  case "${suffix}" in
+    */*) return 1 ;;
+  esac
+  [ "${target}" != "/" ] || return 1
+  [ "${target}" != "${TMP_BASE_PHYS}" ] || return 1
+  [ "${target}" != "${REPO_ROOT_PHYS}" ] || return 1
+  if [ -n "${HOME:-}" ]; then
+    [ "${target}" != "${HOME}" ] || return 1
+  fi
+  if [ -n "${HOME_PHYS}" ]; then
+    [ "${target}" != "${HOME_PHYS}" ] || return 1
+  fi
+  return 0
+}
+ROOT_RAW="$(mktemp -d "${TMP_PREFIX}XXXXXX")" || {
+  echo "[ERROR] mktemp -d 失败，中止测试" >&2
+  exit 1
+}
+if ! is_safe_root_dir "${ROOT_RAW}"; then
+  echo "[ERROR] mktemp -d 返回了非预期路径: ${ROOT_RAW}" >&2
+  exit 1
+fi
+ROOT="$(cd "${ROOT_RAW}" && pwd -P)" || {
+  echo "[ERROR] 无法解析临时目录物理路径: ${ROOT_RAW}" >&2
+  exit 1
+}
+if ! is_safe_root_dir "${ROOT}"; then
+  echo "[ERROR] 临时目录未通过安全校验: ${ROOT}" >&2
+  exit 1
+fi
+cleanup() {
+  cd / 2>/dev/null || true
+  if is_safe_root_dir "${ROOT}"; then
+    rm -rf "${ROOT}"
+  fi
+}
+trap cleanup EXIT
 PASS=0
 FAIL=0
 
@@ -35,6 +102,13 @@ STUB
 
 setup_repo() {
   local d=$1
+  case "${d}" in
+    "${ROOT}"/*) ;;
+    *)
+      echo "[ERROR] 拒绝删除非沙盘目录: ${d}" >&2
+      exit 1
+      ;;
+  esac
   rm -rf "${d}"
   mkdir -p "${d}"
   git init --quiet --bare "${d}/origin.git"
