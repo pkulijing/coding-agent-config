@@ -44,6 +44,8 @@ These instructions concern communication and collaboration. They do not relax en
 
 这些资源按需读取，不挂到平台自动全文加载的目录。新增平台入口前核实其发现语义。
 
+若本机挂载了私有记忆仓（`~/.coding-agent/private-repo/playbooks/`），命中 `infra.md` 时一并读取 `~/.coding-agent/private-repo/playbooks/infra.md`；若存在 `~/.coding-agent/private-repo/playbooks/INDEX.md`，按其中的私有触发条件按需读取对应私有 playbook。
+
 ## 技能依赖的资源检查
 
 首次使用 skill 要求的脚本、reference、模板、agent 定义或 playbook 前，检查本次所需具体路径存在且可读；软链检查目标，脚本还须可由指定解释器运行。不要预读未触发的可选资源。
@@ -61,7 +63,7 @@ These instructions concern communication and collaboration. They do not relax en
 工作树的创建、切换与销毁由宿主（如 Orca）或用户管理。Agent 始终以**当前会话所在目录（CWD）**为唯一写入工作区：
 
 - 禁止在仓库内自建 `.worktrees/`；
-- 禁止在当前会话跨目录修改其他 worktree（用户显式调用 `/finish` 快进干净的主工作树，或调用 `/remember` 写入 `~/.coding-agent/global-repo` 除外）；
+- 禁止在当前会话跨目录修改其他 worktree（用户显式调用 `/finish` 快进干净的主工作树，或调用 `/remember` 写入 `~/.coding-agent/global-repo` 与 `~/.coding-agent/private-repo` 除外）；
 - 禁止在当前会话自行删除当前所在的 worktree。
 
 ### 跨 Worktree 只读协同
@@ -91,7 +93,7 @@ These instructions concern communication and collaboration. They do not relax en
 
 - 不使用 `round<N>` 编号，不在仓库落盘单次开发过程用的 `PLAN.md`、`REVIEW.md` 或类似临时文档；实现动机与关键取舍写进 commit message body，仅长期架构/使用说明才写入 `AGENTS.md`、`README.md` 或 `docs/`。
 - 单项目约定直接写入该项目的 `AGENTS.md` 随项目 Git 走。
-- 跨项目可复用的操作流程、部署 Runbook 或个人基建经验，禁止只写进单机内置 memory，统一通过 `/remember` 沉淀到 `~/.coding-agent/global-repo`（`skills/` 或 `playbooks/`）并推送远端，经自动同步跨设备、跨引擎共享。
+- 跨项目可复用的操作流程、部署 Runbook 或个人基建经验，禁止只写进单机内置 memory，统一通过 `/remember` 分流沉淀并推送远端（含个人基建、内网或公司内部环境的内容强制落私有叠加仓 `~/.coding-agent/private-repo`；纯通用能力经确认后落公开仓 `~/.coding-agent/global-repo`），经自动同步跨设备、跨引擎共享。
 - 新增共享规则须说明跨项目适用条件、现有工具/规则为何不足及最小落点；事故发生过不自动构成准入理由。
 
 ## 测试先行（TDD）

@@ -57,31 +57,134 @@ log() {
 
 # ---------- 跨进程互斥锁（兼容 macOS/Linux，无需 flock） ----------
 LOCK_DIR="$AGENT_HOME/.auto-update.lock"
+_lock_set_traps() {
+    trap 'rm -rf "$LOCK_DIR"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+}
+_lock_reclaim_stale() {
+    local stale="${LOCK_DIR}.stale.$$"
+    if mv "$LOCK_DIR" "$stale" 2>/dev/null; then
+        rm -rf "$stale"
+        if mkdir "$LOCK_DIR" 2>/dev/null; then
+            echo "$$" > "$LOCK_DIR/pid"
+            _lock_set_traps
+            return 0
+        fi
+    fi
+    return 1
+}
 acquire_lock() {
     if mkdir "$LOCK_DIR" 2>/dev/null; then
         echo "$$" > "$LOCK_DIR/pid"
-        trap 'rm -rf "$LOCK_DIR"' EXIT
+        _lock_set_traps
         return 0
     fi
     local holder=""
     [ -f "$LOCK_DIR/pid" ] && holder="$(cat "$LOCK_DIR/pid" 2>/dev/null || true)"
     case "$holder" in
         ''|*[!0-9]*)
+            if find "$LOCK_DIR" -maxdepth 0 -mmin +5 2>/dev/null | grep -q .; then
+                if _lock_reclaim_stale; then
+                    log "warn: recovered stale lock without valid pid"
+                    return 0
+                fi
+            fi
             log "skip: another auto-update holds lock ($LOCK_DIR)"
             return 1
             ;;
     esac
     if ! kill -0 "$holder" 2>/dev/null; then
-        rm -rf "$LOCK_DIR"
-        if mkdir "$LOCK_DIR" 2>/dev/null; then
-            echo "$$" > "$LOCK_DIR/pid"
-            trap 'rm -rf "$LOCK_DIR"' EXIT
+        if _lock_reclaim_stale; then
             log "warn: recovered stale lock from dead pid $holder"
             return 0
         fi
     fi
     log "skip: another auto-update is running (pid $holder)"
     return 1
+}
+
+# ---------- 脏树检测（fail-closed：git status 失败也视为脏） ----------
+is_repo_dirty() {
+    local dir="$1" out
+    if ! out="$(git -C "$dir" status --porcelain --untracked-files=normal 2>>"$LOG_FILE")" || [ -n "$out" ]; then
+        return 0
+    fi
+    return 1
+}
+
+# ---------- 可选私有记忆仓独立同步 ----------
+PRIVATE_UPDATED=0
+PRIVATE_TRANSIENT_SKIP=0
+sync_private_repo() {
+    local link="$AGENT_HOME/private-repo" priv_dir priv_branch priv_default priv_local priv_remote
+    [ -L "$link" ] || [ -d "$link" ] || return 0
+
+    priv_dir="$(cd "$link" 2>/dev/null && pwd -P || true)"
+    if [ -z "$priv_dir" ] || [ ! -d "$priv_dir/.git" ]; then
+        log "skip (private): not a git repo"
+        return 0
+    fi
+
+    priv_branch="$(git -C "$priv_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")"
+    priv_default="$(git -C "$priv_dir" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)"
+    if [ -n "$priv_default" ]; then
+        if [ "$priv_branch" != "$priv_default" ]; then
+            log "skip (private): not on default branch (current: $priv_branch, default: $priv_default)"
+            return 0
+        fi
+    elif [ "$priv_branch" != "main" ] && [ "$priv_branch" != "master" ]; then
+        log "skip (private): not on default branch (current: $priv_branch)"
+        return 0
+    fi
+
+    if is_repo_dirty "$priv_dir"; then
+        log "skip (private): dirty working tree (run: cd $priv_dir && git status)"
+        return 0
+    fi
+
+    if ! git -C "$priv_dir" remote get-url origin >/dev/null 2>&1; then
+        log "skip (private): no origin remote configured"
+        return 0
+    fi
+
+    if ! git -C "$priv_dir" fetch --quiet origin "$priv_branch" 2>>"$LOG_FILE"; then
+        log "skip (private): git fetch failed (network?)"
+        PRIVATE_TRANSIENT_SKIP=1
+        return 0
+    fi
+
+    if ! priv_local="$(git -C "$priv_dir" rev-parse --verify HEAD 2>>"$LOG_FILE")" || [ -z "$priv_local" ]; then
+        log "skip (private): cannot resolve HEAD"
+        PRIVATE_TRANSIENT_SKIP=1
+        return 0
+    fi
+    if ! priv_remote="$(git -C "$priv_dir" rev-parse --verify "origin/$priv_branch" 2>>"$LOG_FILE")" || [ -z "$priv_remote" ]; then
+        log "skip (private): remote ref origin/$priv_branch not found"
+        PRIVATE_TRANSIENT_SKIP=1
+        return 0
+    fi
+    if [ "$priv_local" = "$priv_remote" ]; then
+        return 0
+    fi
+
+    if ! git -C "$priv_dir" merge-base --is-ancestor "$priv_local" "$priv_remote"; then
+        log "skip (private): non-fast-forward (local has unpushed commits?)"
+        return 0
+    fi
+
+    # 在实际 pull 前就落 INFLIGHT_FILE，防止 pull 完成到 run_install_and_finish 之间被强杀导致漏跑 install.sh。
+    [ -f "$INFLIGHT_FILE" ] || echo "$NOW" > "$INFLIGHT_FILE"
+    if ! git -C "$priv_dir" pull --ff-only --quiet origin "$priv_branch" >>"$LOG_FILE" 2>&1; then
+        log "error (private): git pull failed"
+        PRIVATE_TRANSIENT_SKIP=1
+        return 0
+    fi
+
+    PRIVATE_UPDATED=1
+    local priv_after
+    priv_after="$(git -C "$priv_dir" rev-parse --verify HEAD 2>/dev/null || echo "$priv_remote")"
+    log "private: updated to ${priv_after:0:7}"
 }
 
 # ---------- 跑 install.sh 并收尾 ----------
@@ -111,7 +214,7 @@ run_install_and_finish() {
     rm -f "$INFLIGHT_FILE"
 
     AFTER_HASH="$(git rev-parse HEAD)"
-    echo "$NOW" > "$STAMP_FILE"
+    [ "$PRIVATE_TRANSIENT_SKIP" = "1" ] || echo "$NOW" > "$STAMP_FILE"
     log "ok: updated to ${AFTER_HASH:0:7}"
     exit 0
 }
@@ -146,8 +249,8 @@ if [ "$BRANCH" != "master" ]; then
     exit 0
 fi
 
-# dirty working tree（含未跟踪文件，防 /remember 新写入未验证技能被提前软链）→ 跳过
-if [ -n "$(git status --porcelain --untracked-files=normal)" ]; then
+# dirty working tree（含未跟踪文件与 git status 报错，fail-closed）→ 跳过
+if is_repo_dirty "$REPO_DIR"; then
     log "skip: dirty working tree (run: cd $REPO_DIR && git status)"
     exit 0
 fi
@@ -197,11 +300,11 @@ if [ -f "$INFLIGHT_FILE" ]; then
     FORCE_INSTALL=1
 fi
 
-# 已经最新。唯一的例外是上次死在 install.sh 里(FORCE_INSTALL),那时 pull 早已
-# 完成、缺的只是部署,要落到下面把 install.sh 补跑一遍。
+# 已经最新。若上次 install.sh 中断(FORCE_INSTALL)或私有仓有更新(PRIVATE_UPDATED)，仍跑 install.sh。
 if [ "$LOCAL" = "$REMOTE" ]; then
-    if [ "$FORCE_INSTALL" != "1" ]; then
-        echo "$NOW" > "$STAMP_FILE"
+    sync_private_repo
+    if [ "$FORCE_INSTALL" != "1" ] && [ "$PRIVATE_UPDATED" != "1" ]; then
+        [ "$PRIVATE_TRANSIENT_SKIP" = "1" ] || echo "$NOW" > "$STAMP_FILE"
         log "ok: already up to date @ ${LOCAL:0:7}"
         exit 0
     fi
@@ -229,11 +332,13 @@ if [ -n "$COLLISIONS" ]; then
     exit 0
 fi
 
-# pull + install
+# pull + 同步私有仓 + install（在 pull 前先落 INFLIGHT_FILE，防止 sync_private_repo 网络阻塞期间被强杀漏装）
+[ -f "$INFLIGHT_FILE" ] || echo "$NOW" > "$INFLIGHT_FILE"
 log "pulling: ${LOCAL:0:7} → ${REMOTE:0:7}"
 if ! git pull --ff-only --quiet origin master >>"$LOG_FILE" 2>&1; then
     log "error: git pull failed"
     exit 0
 fi
 
+sync_private_repo
 run_install_and_finish

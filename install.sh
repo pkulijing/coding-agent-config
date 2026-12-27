@@ -317,7 +317,7 @@ cleanup_retired_skills() {
     for retired_name in "${RETIRED_SKILLS[@]}"; do
         retired="$dir/$retired_name"
         [ -L "$retired" ] || continue
-        target="$(readlink "$retired")"
+        target="$(readlink "$retired" 2>/dev/null)" || continue
         case "$target" in
         /*/skills/"$retired_name") owner="${target%/skills/"$retired_name"}" ;;
         *) continue ;;
@@ -340,9 +340,12 @@ cleanup_retired_skills() {
 
 # 只移除能认出属于本仓的旧技能软链，不触碰第三方技能或真实目录。
 deploy_skills() {
-    local dst="$1" legacy="${2:-}" skill_dir skill_name
+    local dst="$1" legacy="${2:-}" skill_dir skill_name priv_phys=""
     mkdir -p "$dst"
     cleanup_retired_skills "$dst"
+    priv_phys="$(ccg_resolve_private_repo || true)"
+    # 先清理失效或与公开仓同名的新增私有软链，确保“私有先行、公开后增同名”首轮即切到公开仓。
+    cleanup_stale_private_skills "$dst" "$priv_phys"
     [ -z "$legacy" ] || cleanup_retired_skills "$legacy"
     if [ -n "$legacy" ]; then
         for skill_dir in "$legacy"/*; do
@@ -371,6 +374,114 @@ deploy_skills() {
             fi
         fi
         link_item "$HOME/.coding-agent/skills/$skill_name" "$dst/$skill_name"
+    done
+    deploy_private_skills "$dst" "$priv_phys"
+}
+
+# 可选私有记忆叠加仓：固定挂载于 ~/.coding-agent/private-repo（仅存放 skills/ 与 playbooks/）。
+bind_private_repo() {
+    local input="${1:-}" priv_phys shared_phys=""
+    if [ -z "$input" ] || [ ! -d "$input" ]; then
+        echo "[ERROR] --private 需要有效的已存在目录（收到: ${input:-<空>}）" >&2
+        return 1
+    fi
+    priv_phys="$(cd "$input" 2>/dev/null && pwd -P)" || {
+        echo "[ERROR] 无法解析私有仓物理路径：$input" >&2
+        return 1
+    }
+    if [ "$priv_phys" = "$REPO_DIR" ]; then
+        echo "[ERROR] 私有仓不能与公开仓为同一目录：$priv_phys" >&2
+        return 1
+    fi
+    if ccg_is_linked_worktree "$priv_phys"; then
+        echo "[ERROR] --private 不能指向 git linked worktree：$priv_phys" >&2
+        return 1
+    fi
+    mkdir -p "$HOME/.coding-agent"
+    shared_phys="$(cd "$HOME/.coding-agent" 2>/dev/null && pwd -P || true)"
+    if [ -n "$shared_phys" ] && [ "$priv_phys" = "$shared_phys/private-repo" ]; then
+        info "私有仓已直接位于 ${shared_phys}/private-repo，跳过自指软链"
+        return 0
+    fi
+    link_item "$priv_phys" "$HOME/.coding-agent/private-repo"
+}
+
+detach_private_repo() {
+    local link="$HOME/.coding-agent/private-repo"
+    if [ -L "$link" ]; then
+        rm -f "$link"
+        info "已解绑私有记忆仓：$link"
+    elif [ -e "$link" ]; then
+        warn "保留非软链的私有仓路径：${link}（请手动移走）"
+    else
+        info "未挂载私有记忆仓，无需解绑"
+    fi
+}
+
+ccg_resolve_private_repo() {
+    local link="$HOME/.coding-agent/private-repo" priv_phys
+    if [ -L "$link" ] && [ ! -d "$link" ]; then
+        warn "私有记忆仓软链已失效：${link}（跳过私有技能部署并清理悬空软链）" >&2
+        return 1
+    fi
+    [ -e "$link" ] || [ -L "$link" ] || return 1
+    priv_phys="$(cd "$link" 2>/dev/null && pwd -P)" || return 1
+    if ccg_is_linked_worktree "$priv_phys"; then
+        warn "私有记忆仓不能是 linked worktree：${priv_phys}（跳过私有技能部署）" >&2
+        return 1
+    fi
+    printf '%s\n' "$priv_phys"
+}
+
+is_private_skill_link() {
+    local link_path="$1" skill_name="$2" priv_phys="${3:-}" target shared_phys=""
+    target="$(readlink "$link_path" 2>/dev/null)" || return 1
+    [ "$target" = "$HOME/.coding-agent/private-repo/skills/$skill_name" ] && return 0
+    if [ -d "$HOME/.coding-agent" ]; then
+        shared_phys="$(cd "$HOME/.coding-agent" 2>/dev/null && pwd -P || true)"
+        [ -n "$shared_phys" ] && [ "$target" = "$shared_phys/private-repo/skills/$skill_name" ] && return 0
+    fi
+    [ -n "$priv_phys" ] && [ "$target" = "$priv_phys/skills/$skill_name" ] && return 0
+    return 1
+}
+
+cleanup_stale_private_skills() {
+    local dir="$1" priv_phys="${2:-}" link skill_name
+    [ -d "$dir" ] || return 0
+    for link in "$dir"/*; do
+        [ -L "$link" ] || continue
+        skill_name="$(basename "$link")"
+        is_private_skill_link "$link" "$skill_name" "$priv_phys" || continue
+        if [ -z "$priv_phys" ] || [ ! -f "$link/SKILL.md" ] ||
+           [ -f "$REPO_DIR/skills/$skill_name/SKILL.md" ] || is_retired_skill "$skill_name"; then
+            rm -f "$link"
+            info "已清理失效的私有技能软链：$link"
+        fi
+    done
+}
+
+deploy_private_skills() {
+    local dst="$1" priv_phys="${2-__UNSET__}" skill_dir skill_name existing
+    if [ "$priv_phys" = "__UNSET__" ]; then
+        priv_phys="$(ccg_resolve_private_repo || true)"
+    fi
+    cleanup_stale_private_skills "$dst" "$priv_phys"
+    [ -n "$priv_phys" ] && [ -d "$priv_phys/skills" ] || return 0
+    for skill_dir in "$priv_phys/skills"/*/; do
+        [ -f "$skill_dir/SKILL.md" ] || continue
+        skill_name="$(basename "$skill_dir")"
+        if [ -f "$REPO_DIR/skills/$skill_name/SKILL.md" ] || is_retired_skill "$skill_name"; then
+            warn "跳过与公开仓同名（或已退役）的私有技能：$skill_name"
+            continue
+        fi
+        existing="$dst/$skill_name"
+        if [ -e "$existing" ] || [ -L "$existing" ]; then
+            if ! is_private_skill_link "$existing" "$skill_name" "$priv_phys"; then
+                warn "保留非本仓管理的同名技能：$existing"
+                continue
+            fi
+        fi
+        link_item "$HOME/.coding-agent/private-repo/skills/$skill_name" "$dst/$skill_name"
     done
 }
 
@@ -489,7 +600,7 @@ cleanup_managed_skill_links() {
     for link in "$dir"/*; do
         [ -L "$link" ] || continue
         skill_name="$(basename "$link")"
-        target="$(readlink "$link" 2>/dev/null || continue)"
+        target="$(readlink "$link" 2>/dev/null)" || continue
         case "$target" in
         /*/skills/"$skill_name")
             owner="${target%/skills/"$skill_name"}"
@@ -544,9 +655,16 @@ cleanup_legacy_claude_hooks() {
 # 清理已退役的 Claude Code 与 DSH 本仓托管软链，保留用户文件、自定义 settings.json 与第三方软链。
 retire_legacy_platforms() {
     local agents_home="${DSH_AGENTS_HOME:-$HOME/.agents}"
+    agents_home="${agents_home%/}"
+    local default_agents="$HOME/.agents"
     unlink_legacy_dir "$agents_home/AGENTS.md" "GLOBAL_AGENTS.md"
-    if [ "$agents_home" != "$HOME/.agents" ] && [ -d "$agents_home/skills" ]; then
-        cleanup_managed_skill_links "$agents_home/skills"
+    if [ "$agents_home" != "$default_agents" ] && [ -d "$agents_home/skills" ]; then
+        local agents_skills_phys="" default_skills_phys=""
+        agents_skills_phys="$(cd "$agents_home/skills" 2>/dev/null && pwd -P || true)"
+        [ -d "$default_agents/skills" ] && default_skills_phys="$(cd "$default_agents/skills" 2>/dev/null && pwd -P || true)"
+        if [ -z "$default_skills_phys" ] || [ "$agents_skills_phys" != "$default_skills_phys" ]; then
+            cleanup_managed_skill_links "$agents_home/skills"
+        fi
     fi
 
     local claude_home="$HOME/.claude"
@@ -559,7 +677,7 @@ retire_legacy_platforms() {
     for rel in agents scripts templates playbooks hooks global-repo; do
         link="$claude_home/$rel"
         if [ -L "$link" ]; then
-            target="$(readlink "$link" 2>/dev/null || continue)"
+            target="$(readlink "$link" 2>/dev/null)" || continue
             case "$target" in /*) ;; *) continue ;; esac
             if [ "$rel" = global-repo ]; then
                 owner="$target"
@@ -573,7 +691,7 @@ retire_legacy_platforms() {
         elif [ -d "$link" ] && { [ "$rel" = scripts ] || [ "$rel" = hooks ]; }; then
             for file in "$link"/*; do
                 [ -L "$file" ] || continue
-                target="$(readlink "$file" 2>/dev/null || continue)"
+                target="$(readlink "$file" 2>/dev/null)" || continue
                 case "$target" in /*) ;; *) continue ;; esac
                 case "$target" in */"$rel"/"$(basename "$file")") owner="${target%/"$rel"/"$(basename "$file")"}" ;; *) continue ;; esac
                 if [ "$rel" = hooks ] && [ "$(basename "$file")" != "fix-after-edit.sh" ]; then
@@ -622,6 +740,7 @@ deploy_opencode() {
     link_item "$REPO_DIR/GLOBAL_AGENTS.md" "$config_home/AGENTS.md"
     if [ -d "$config_home/skills" ]; then
         cleanup_retired_skills "$config_home/skills"
+        cleanup_stale_private_skills "$config_home/skills" "$(ccg_resolve_private_repo || true)"
     fi
 }
 
@@ -642,7 +761,8 @@ find_unmanaged_skills() {
             "${OPENCODE_CONFIG_DIR:-${XDG_CONFIG_HOME:-$HOME/.config}/opencode}/skills"
         )
     fi
-    local root entry skill_name target owner
+    local root entry skill_name target owner priv_phys=""
+    priv_phys="$(ccg_resolve_private_repo || true)"
     for root in "${roots[@]}"; do
         [ -d "$root" ] || continue
         for entry in "$root"/*; do
@@ -651,7 +771,10 @@ find_unmanaged_skills() {
             is_orca_bundled_skill "$skill_name" && continue
             [ -f "$entry/SKILL.md" ] || continue
             if [ -L "$entry" ]; then
-                target="$(readlink "$entry" 2>/dev/null || continue)"
+                if is_private_skill_link "$entry" "$skill_name" "$priv_phys"; then
+                    continue
+                fi
+                target="$(readlink "$entry" 2>/dev/null)" || continue
                 case "$target" in
                 /*/skills/"$skill_name")
                     owner="${target%/skills/"$skill_name"}"
@@ -700,6 +823,34 @@ if [ "${CCG_INSTALL_LIB_ONLY:-0}" = "1" ] && [ "${BASH_SOURCE[0]}" != "$0" ]; th
     return 0
 fi
 
+PRIVATE_ACTION=""
+PRIVATE_ARG=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --private)
+            if [ -n "$PRIVATE_ACTION" ] || [ "$#" -lt 2 ] || [ -z "${2:-}" ]; then
+                echo "用法: bash install.sh [--private <dir> | --detach-private]" >&2
+                exit 2
+            fi
+            PRIVATE_ACTION="bind"
+            PRIVATE_ARG="$2"
+            shift 2
+            ;;
+        --detach-private)
+            if [ -n "$PRIVATE_ACTION" ]; then
+                echo "用法: bash install.sh [--private <dir> | --detach-private]" >&2
+                exit 2
+            fi
+            PRIVATE_ACTION="detach"
+            shift
+            ;;
+        *)
+            echo "用法: bash install.sh [--private <dir> | --detach-private]" >&2
+            exit 2
+            ;;
+    esac
+done
+
 # 拒绝在 linked worktree 内运行：REPO_DIR 取自脚本所在目录，从 worktree 跑会把两端全局软链
 # 整体改指到 worktree，worktree 一删全成死链。这个坑在 round 31 / 51 / 52 / 53 / 54 / 60
 # 里反复出现，文档提醒防不住，故在入口硬拦、不留开关。验证未合入的改动请用
@@ -720,6 +871,11 @@ echo ""
 info "仓库目录: $REPO_DIR"
 
 ccg_discover_managed_roots
+if [ "$PRIVATE_ACTION" = "bind" ]; then
+    bind_private_repo "$PRIVATE_ARG"
+elif [ "$PRIVATE_ACTION" = "detach" ]; then
+    detach_private_repo
+fi
 deploy_shared
 deploy_codex
 deploy_antigravity

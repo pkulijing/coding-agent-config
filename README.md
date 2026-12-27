@@ -11,7 +11,7 @@
 | 内容 | 部署位置 |
 | --- | --- |
 | 共享资源目录 | `~/.coding-agent/{skills,scripts,templates,playbooks,agents}`，软链到本仓 |
-| 稳定仓库入口 | `~/.coding-agent/global-repo` |
+| 稳定仓库入口 | `~/.coding-agent/global-repo`（可选私有叠加仓：`~/.coding-agent/private-repo`） |
 | Codex 指令与配置 | `${CODEX_HOME:-~/.codex}/AGENTS.md`、`config.toml` |
 | 共享技能根（Codex / OpenCode） | `~/.agents/skills/`，逐技能软链 |
 | Antigravity 入口（含 `agy` CLI） | `${ANTIGRAVITY_CONFIG_HOME:-~/.gemini/config}/{AGENTS.md,skills/}` |
@@ -27,7 +27,13 @@ bash ~/.coding-agent/scripts/auto-update.sh --now
 
 `install.sh` 结束时会只读扫描各端技能目录，提醒未纳入本仓同步、且非 Orca 内置的本地野生技能（可用 `/remember --adopt` 收编并推送）。
 
-> **安全提醒**：绝不提交明文密码、Token 或私钥。如果要在 `playbooks/infra.md` 或技能中记录个人内网主机、极空间目录、阿里云 ACR 命名空间等非公开信息，请确保 GitHub 上的 `coding-agent-config` 仓库设为 **Private**。
+> **公私双层隔离**：本公开仓只存放通用规范、技能与脱敏模板。要跨设备同步个人基建（阿里云 ACR、极空间目录、SSH 拓扑）或公司内部部署技能，请新建一个 GitHub Private 仓库并在每台设备上执行一次：
+>
+> ```bash
+> bash install.sh --private /path/to/coding-agent-private
+> ```
+>
+> 挂载后，`install.sh` 会自动叠加软链私有仓 `skills/`（同名时保留公开仓并告警），`auto-update.sh` 会在公开仓同步正常时顺带独立拉取私有仓（自动兼容 `main` / `master`；私有仓脏树或失败不阻塞公开仓），`/remember` 会将含环境信息的内容强制分流至私有仓。解绑使用 `bash install.sh --detach-private`。绝不在任何仓库提交明文密码、Token 或私钥。
 
 ## 日常工作流（Orca 就地开发）
 

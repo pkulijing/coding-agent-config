@@ -1,19 +1,17 @@
-# 个人基础设施与部署环境约定
+# 个人基础设施与部署环境通用约定
 
-记录跨项目共享的机器拓扑、容器镜像仓库与部署约定。仅在涉及个人服务器、极空间 / NAS、容器镜像仓库（如阿里云 ACR）或跨设备部署时读取。
+本文件位于公开仓，仅存放跨项目通用的容器构建、跨架构与凭据脱敏原则，**不写入任何个人或公司私有地址、域名、命名空间或内网路径**。
+
+> **私有叠加层**：若本机已挂载 `~/.coding-agent/private-repo/playbooks/infra.md`，在涉及个人服务器、极空间 / NAS、阿里云 ACR 或跨设备部署时，必须一并读取该文件获取真实的设备拓扑、仓库地址与目录约定。
 
 ## 边界与脱敏
 
-- **严禁记录真实凭据**：密码、AccessKey、Token、私钥一律不写进本文件或技能正文；只记录环境变量名、`~/.coding-agent/config.env` 键名、SSH `Host` 别名或本机登录方式（如 `docker login` 交互登录、环境变量注入）。
-- **仓库可见性提醒**：非公开内网地址、域名或个人命名空间仅在 `coding-agent-config` 为 GitHub Private 仓库时记录；若仓库为 Public，使用占位符代替。
-- **职责分工**：本文件保存跨项目共享的环境事实与约束；多步可重复执行的部署操作流（如构建推镜像到 ACR 并拉取到极空间 NAS）沉淀为独立 `skills/<name>/SKILL.md`。
+- **严禁记录真实凭据**：密码、AccessKey、Token、私钥一律不写进任何仓库（含私有叠加仓）；只记录环境变量名、`~/.coding-agent/config.env` 键名、SSH `Host` 别名或本机登录方式（如 `docker login` 交互登录、环境变量注入）。
+- **公私物理隔离**：涉及私有 ACR 命名空间、内网地址、极空间目录、公司内部环境的经验与部署流，统一写入 `~/.coding-agent/private-repo`（通过 `/remember` 分流），严禁写入公开仓 `coding-agent-config`。
+- **职责分工**：`playbooks/` 保存跨项目共享的环境事实与约束；多步可重复执行的部署操作流沉淀为独立 `skills/<name>/SKILL.md`（私有部署流放 `~/.coding-agent/private-repo/skills/`）。
 
-## 设备与架构约定
+## 通用跨设备与容器约定
 
-- 通过 `/remember` 补充各设备的用途、CPU 架构（如 Apple Silicon arm64 与 NAS 实际架构）、SSH 别名及常用目录约定。
-- 从 Mac（arm64）构建镜像发往远程主机或 NAS 前，显式核实目标平台架构（如 `docker buildx build --platform linux/amd64` 或对应目标架构），避免推送后出现 `exec format error`。
-
-## 容器镜像与 NAS 部署约定
-
-- **镜像构建与推送**：明确镜像仓库、命名空间、标签规范（避免只覆盖 `latest` 导致难以回退）；构建前确认未将 `.env.local` 或凭据打进镜像层。
-- **NAS 拉取与更新**：通过 `/remember` 或收编既有 NAS 部署技能（`/remember --adopt`）补充极空间 / NAS 上的容器目录结构、compose 文件位置、网络/端口约定与更新验证步骤。
+- **跨架构镜像构建**：从 Apple Silicon（arm64）Mac 构建镜像发往 x86/arm 远程主机或 NAS 前，显式核实目标平台架构（如 `docker buildx build --platform linux/amd64` 或目标主机实际架构），避免推送后出现 `exec format error`。
+- **镜像标签与层安全**：使用可回退的版本或提交标签（避免只覆盖 `latest`）；构建前确认 `.dockerignore` 已排除 `.env.local` 与本地凭据，避免打进镜像层。
+- **NAS 拉取与更新验证**：在目标机更新容器后核实镜像 digest / 版本标签、挂载卷、端口与健康状态，不把拉取命令退出码 0 单独当成服务可用证明。

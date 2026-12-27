@@ -24,9 +24,9 @@
 
 - 遵循全局开发流程：工作树由 Orca 或用户管理，始终在当前会话所在目录（CWD）就地修改，不自建 `.worktrees/`、不自删当前工作树。
 - 安装只在主 checkout 运行，`install.sh` 会硬拦截 linked worktree。安装测试先用 `CCG_INSTALL_LIB_ONLY=1` 隔离入口，在临时 HOME 中验证；维护测试统一放在 `tests/`，运行 `bash scripts/check.sh`（本机 uv 未安装锁定版本时可临时用 `uv run --no-project --python 3.12 --with pytest pytest tests/` 与 `uv run --no-project --python 3.12 python scripts/context_budget.py check-refs`）。
-- 新增/删除技能或修改原生配置基线后，从主 checkout 重跑 `bash install.sh`；目录软链内普通内容修改不必重装。
-- 跨设备同步由 `scripts/auto-update.sh` 定时拉取（手动立即同步用 `bash ~/.coding-agent/scripts/auto-update.sh --now`）。`install.sh` 末尾会只读提醒未纳管的本地野生技能，可通过 `/remember --adopt` 收编。
-- 凭据与脱敏：绝不提交明文密码、Token 或私钥。非公开个人基建地址（如私有 ACR 仓库、内网主机名、极空间目录）仅在 GitHub 仓库设为 Private 时写入 `playbooks/infra.md` 或技能正文。
+- 新增/删除技能或修改原生配置基线后，从主 checkout 重跑 `bash install.sh`；目录软链内普通内容修改不必重装。可选私有记忆叠加仓通过 `bash install.sh --private <dir>` 一次挂载至 `~/.coding-agent/private-repo`（`--detach-private` 解绑）。
+- 跨设备同步由 `scripts/auto-update.sh` 定时拉取公开仓及已挂载的私有仓（手动立即同步用 `bash ~/.coding-agent/scripts/auto-update.sh --now`）。`install.sh` 末尾会只读提醒未纳管的本地野生技能，可通过 `/remember --adopt` 收编。
+- 凭据与脱敏：绝不提交明文密码、Token 或私钥。本公开仓保持零私有地址；非公开个人基建地址（如私有 ACR 仓库、内网主机名、极空间目录）与公司内部流程强制写入私有叠加仓 `~/.coding-agent/private-repo`。
 - review 包含工作树全部改动与新文件。改审查规则时冻结起始版本及其依赖；不借本次修改降低检查标准。委派与降级按 `/review-loop`。
 - 共享资源引用 `~/.coding-agent/`，原生端目录仅用于平台注册。不能机械替换平台 CLI、事件、权限或模型参数。
 - issue/label 使用 `~/.coding-agent/scripts/platform_issue.py`；改 `.github/labels.yml` 后需同步到目标平台。

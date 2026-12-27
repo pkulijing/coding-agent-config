@@ -359,6 +359,20 @@ class InstallMigrationTest(unittest.TestCase):
         self.install()
         self.assertEqual((agents_dir / 'AGENTS.md').read_text(), 'user agents rules\n')
 
+    def test_dsh_agents_home_trailing_slash_or_symlink_alias_does_not_wipe_active_skills(self):
+        alias = self.root / 'agents-alias'
+        alias.symlink_to(self.home / '.agents')
+        skills_alias_home = self.root / 'dsh-skills-alias'
+        skills_alias_home.mkdir()
+        (skills_alias_home / 'skills').symlink_to(self.home / '.agents' / 'skills')
+        for value in (f"{self.home}/.agents/", str(alias), str(skills_alias_home)):
+            with self.subTest(dsh_agents_home=value):
+                self.env['DSH_AGENTS_HOME'] = value
+                self.install()
+                commit_skill = self.home / '.agents' / 'skills' / 'commit'
+                self.assertTrue(commit_skill.is_symlink())
+                self.assertEqual(Path(os.readlink(commit_skill)), self.home / '.coding-agent' / 'skills' / 'commit')
+
     def test_upgrade_cleans_legacy_hooks_symlinks_and_preserves_user_hooks(self):
         shared = self.home / '.coding-agent'
         shared.mkdir()
