@@ -75,3 +75,7 @@ review 规格以 [review-loop](skills/review-loop/SKILL.md)、[Codex 角色配�
 ## 回退
 
 已合入版本通过 `git revert <SHA>` 回退，保留后续工作，不重置共享历史；新增/删除技能或配置基线变化后，从主 checkout 重跑 `bash install.sh`。
+
+## 许可证
+
+pkulijing 的原创代码、配置和文档采用 [MIT + NO CLAUDE (MITNC-1.0)](LICENSE)。第三方内容沿用各自的许可。已有独立许可声明的模板（如 ROS 2 示例）及外部贡献不在本许可范围内。

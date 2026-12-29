@@ -1,5 +1,6 @@
 [project]
 name = "coding-agent-config"
+license = "LicenseRef-MITNC-1.0"
 version = "0.0.0"
 description = "Personal Coding Agent harness test and check environment"
 requires-python = ">=3.14,<3.15"
